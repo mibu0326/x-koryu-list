@@ -6,6 +6,7 @@ Streamlit Web UI
 import streamlit as st
 
 from app import run
+from categories import ALL_CATEGORIES
 
 st.set_page_config(
     page_title="X 交流候補リスト作成",
@@ -15,11 +16,20 @@ st.set_page_config(
 
 st.title("📋 X 交流候補リスト作成")
 st.caption(
-    "指定アカウントを起点に、今日これから交流すべき投資系アカウントを探索し、"
+    "指定アカウントを起点に、今日これから交流すべきアカウントを探索し、"
     "候補リストを Google スプレッドシートに出力します"
 )
 
 st.divider()
+
+# カテゴリ選択
+category_options = {cat.label: cat for cat in ALL_CATEGORIES.values()}
+selected_label = st.radio(
+    "カテゴリ",
+    list(category_options.keys()),
+    horizontal=True,
+)
+category = category_options[selected_label]
 
 col_input1, col_input2 = st.columns([3, 1])
 with col_input1:
@@ -49,7 +59,7 @@ if st.button("探索開始", type="primary", disabled=not username):
         log_area.code("\n".join(logs), language=None)
 
     try:
-        result = run(username, target_count=target_count, log=log)
+        result = run(username, target_count=target_count, category=category, log=log)
         status.update(label="完了", state="complete", expanded=False)
 
         # 結果サマリー

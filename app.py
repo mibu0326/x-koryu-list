@@ -6,11 +6,12 @@ Xアカウントを起点に、交流すべき投資系アカウント候補を�
 
 import sys
 
+from categories import INVESTMENT, Category
 from collector import collect_candidates
 from sheets_writer import write_rows_to_sheet
 
 
-def run(username: str, target_count: int = 100, log=print) -> dict:
+def run(username: str, target_count: int = 100, category: Category = INVESTMENT, log=print) -> dict:
     """
     指定ユーザーを起点に交流候補リストを作成・出力する
 
@@ -33,7 +34,7 @@ def run(username: str, target_count: int = 100, log=print) -> dict:
 
     # 1. 探索 + スクリーニング + スコアリング
     candidates = collect_candidates(
-        username, target_count=target_count, log=log
+        username, target_count=target_count, category=category, log=log
     )
 
     if not candidates:

@@ -4,7 +4,7 @@
 
 判定順序（APIコストの安い順）:
 1. フォロー済み除外（事前取得済みデータ）
-2. 投資系プロフィール判定（既存データ）
+2. プロフィール判定（既存データ）
 3. フォロワー/フォローバランス（既存データ）
 4. 投稿内容判定（API呼び出し必要）
 5. 返信習慣判定（API呼び出し必要）
@@ -13,78 +13,8 @@
 import tweepy
 
 from candidate import Candidate
+from categories import Category
 from x_client import _build_client, get_user_following
-
-# === 条件1: 投資系キーワード ===
-
-INVESTMENT_KEYWORDS = [
-    "株",
-    "株式投資",
-    "投資家",
-    "トレード",
-    "デイトレ",
-    "スイング",
-    "日本株",
-    "米国株",
-    "高配当",
-    "NISA",
-    "新NISA",
-    "資産運用",
-    "株クラ",
-    "投資",
-    "FX",
-    "仮想通貨",
-    "配当",
-    "IPO",
-    "ETF",
-    "インデックス",
-    "FIRE",
-    "セミリタイア",
-]
-
-# === 条件3: 投稿内容判定キーワード ===
-
-# NG投稿の傾向を示すキーワード（会話が生まれにくい）
-NG_POST_KEYWORDS = [
-    "本日の成績",
-    "本日の収支",
-    "損益",
-    "約定",
-    "エントリー",
-    "利確",
-    "損切",
-    "チャート分析",
-    "テクニカル分析",
-    "シグナル",
-    "速報",
-    "無料配信",
-    "LINE登録",
-    "プレゼント",
-    "限定公開",
-]
-
-# OK投稿の傾向を示すキーワード（会話が生まれやすい）
-OK_POST_KEYWORDS = [
-    "勉強",
-    "学んだ",
-    "悩み",
-    "不安",
-    "初心者",
-    "始めた",
-    "わからない",
-    "教えて",
-    "どう思い",
-    "感想",
-    "日記",
-    "振り返り",
-    "反省",
-    "今日は",
-    "おはよう",
-    "頑張",
-    "嬉しい",
-    "つらい",
-    "迷って",
-]
 
 
 def get_following_ids(user_id: str, log=print) -> set[str]:
@@ -108,10 +38,10 @@ def get_following_ids(user_id: str, log=print) -> set[str]:
     return ids
 
 
-def check_investment_profile(candidate: Candidate) -> bool:
-    """条件1: プロフィールに投資関連ワードが含まれるか"""
+def check_category_profile(candidate: Candidate, category: Category) -> bool:
+    """条件1: プロフィールにカテゴリ関連ワードが含まれるか"""
     text = (candidate.profile_text + " " + candidate.display_name).lower()
-    for kw in INVESTMENT_KEYWORDS:
+    for kw in category.profile_keywords:
         if kw.lower() in text:
             return True
     return False
@@ -124,7 +54,7 @@ def check_follower_balance(candidate: Candidate) -> bool:
     return (candidate.followers_count / 10) < candidate.following_count
 
 
-def check_post_content(candidate: Candidate) -> tuple[str, float]:
+def check_post_content(candidate: Candidate, category: Category) -> tuple[str, float]:
     """
     条件3: 直近の投稿内容を確認する
 
@@ -151,8 +81,8 @@ def check_post_content(candidate: Candidate) -> tuple[str, float]:
     texts = [t.text for t in response.data]
     all_text = " ".join(texts).lower()
 
-    ng_count = sum(1 for kw in NG_POST_KEYWORDS if kw.lower() in all_text)
-    ok_count = sum(1 for kw in OK_POST_KEYWORDS if kw.lower() in all_text)
+    ng_count = sum(1 for kw in category.ng_post_keywords if kw.lower() in all_text)
+    ok_count = sum(1 for kw in category.ok_post_keywords if kw.lower() in all_text)
 
     if ng_count >= 3 and ok_count == 0:
         return "NG傾向（会話しにくい投稿中心）", -2.0
@@ -210,6 +140,7 @@ def screen_candidates(
     candidates: list[Candidate],
     origin_user_id: str,
     following_ids: set[str],
+    category: Category | None = None,
     log=print,
 ) -> list[Candidate]:
     """
@@ -241,15 +172,15 @@ def screen_candidates(
     candidates = [c for c in candidates if c.user_id not in following_ids]
     log(f"  フォロー済み除外後: {len(candidates)} 件（-{total - len(candidates)}）")
 
-    # フェーズ2: 条件1 - 投資系プロフィール判定（コスト: 0）
+    # フェーズ2: 条件1 - カテゴリプロフィール判定（コスト: 0）
     prev = len(candidates)
     passed: list[Candidate] = []
     for c in candidates:
-        if check_investment_profile(c):
-            c.matched_conditions.append("投資系プロフィール")
+        if check_category_profile(c, category):
+            c.matched_conditions.append(f"{category.label}プロフィール")
             passed.append(c)
     candidates = passed
-    log(f"  投資系プロフィール判定後: {len(candidates)} 件（-{prev - len(candidates)}）")
+    log(f"  {category.label}プロフィール判定後: {len(candidates)} 件（-{prev - len(candidates)}）")
 
     # フェーズ3: 条件2 - フォロワー/フォローバランス（コスト: 0）
     prev = len(candidates)
@@ -270,7 +201,7 @@ def screen_candidates(
             log(f"    {i + 1}/{min(len(candidates), check_limit)} 件チェック済み")
 
         # 条件3: 投稿内容
-        post_result, post_score = check_post_content(c)
+        post_result, post_score = check_post_content(c, category)
         c.post_check_result = post_result
         c.score += post_score
 

@@ -5,6 +5,7 @@
 """
 
 from candidate import Candidate
+from categories import INVESTMENT, Category
 from follow_explorer import explore_by_following
 from screener import get_following_ids, screen_candidates
 from search_explorer import explore_by_search
@@ -16,6 +17,7 @@ def collect_candidates(
     username: str,
     target_count: int = 100,
     max_loops: int = 3,
+    category: Category = INVESTMENT,
     log=print,
 ) -> list[Candidate]:
     """
@@ -69,7 +71,7 @@ def collect_candidates(
 
     # === Step 1: 検索から探す ===
     log("\n【検索から探す】")
-    search_candidates = explore_by_search(log=log)
+    search_candidates = explore_by_search(category=category, log=log)
     added = _add_candidates(search_candidates)
     log(f"  検索合計: +{added} 件（累計: {len(seen)} 件）")
 
@@ -124,6 +126,7 @@ def collect_candidates(
         all_candidates,
         origin_user_id=origin_id,
         following_ids=following_ids,
+        category=category,
         log=log,
     )
 
