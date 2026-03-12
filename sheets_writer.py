@@ -47,15 +47,22 @@ def _build_creds() -> Credentials:
     if not creds or not creds.valid:
         if creds and creds.expired and creds.refresh_token:
             creds.refresh(Request())
-        else:
+        elif os.path.exists(config.GOOGLE_CREDENTIALS_FILE):
+            # ローカルのみ: ブラウザ認証
             from google_auth_oauthlib.flow import InstalledAppFlow
             flow = InstalledAppFlow.from_client_secrets_file(
                 config.GOOGLE_CREDENTIALS_FILE, SCOPES
             )
             creds = flow.run_local_server(port=0)
+        else:
+            raise RuntimeError(
+                "Google認証に失敗しました。トークンが期限切れの可能性があります。"
+                "ローカルで python app.py を実行して token.json を再生成し、"
+                "Streamlit Secrets の GOOGLE_TOKEN を更新してください。"
+            )
 
         # ローカルの場合のみ token.json を更新
-        if not os.environ.get("STREAMLIT_SERVER_HEADLESS"):
+        if os.path.exists(config.GOOGLE_CREDENTIALS_FILE):
             with open(config.GOOGLE_TOKEN_FILE, "w") as token:
                 token.write(creds.to_json())
 
