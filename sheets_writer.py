@@ -35,18 +35,13 @@ def _build_creds() -> Credentials:
     try:
         import streamlit as st
         if "GOOGLE_TOKEN" in st.secrets:
-            token_raw = st.secrets["GOOGLE_TOKEN"]
-            # TOML パース結果が文字列なら JSON として解析、dict ならそのまま使う
-            if isinstance(token_raw, str):
-                token_data = json.loads(token_raw)
-            else:
-                token_data = dict(token_raw)
+            token_section = st.secrets["GOOGLE_TOKEN"]
             creds = Credentials(
-                token=token_data.get("token"),
-                refresh_token=token_data.get("refresh_token"),
-                token_uri=token_data.get("token_uri"),
-                client_id=token_data.get("client_id"),
-                client_secret=token_data.get("client_secret"),
+                token=token_section["token"],
+                refresh_token=token_section["refresh_token"],
+                token_uri=token_section["token_uri"],
+                client_id=token_section["client_id"],
+                client_secret=token_section["client_secret"],
                 scopes=SCOPES,
             )
             is_cloud = True
