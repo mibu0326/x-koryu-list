@@ -1,15 +1,17 @@
 """
 Google スプレッドシート出力モジュール
 OAuth認証で自分のGoogleアカウントとして、共有フォルダ内にスプレッドシートを作成する
+ローカル: token.json から認証（初回はブラウザログイン）
+クラウド: Streamlit Secrets に保存したトークンから認証
 """
 
+import json
 import os
 from datetime import datetime
 
 import gspread
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
-from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build as build_service
 
 import config
@@ -23,25 +25,39 @@ SCOPES = [
 def _build_creds() -> Credentials:
     """
     OAuth認証でCredentialsを取得する
-    初回はブラウザが開いてログインを求められる
-    2回目以降は token.json を使って自動認証する
+    Streamlit Cloud: secrets の GOOGLE_TOKEN からトークンを復元
+    ローカル: token.json を使用（なければブラウザ認証）
     """
     creds = None
 
-    if os.path.exists(config.GOOGLE_TOKEN_FILE):
+    # Streamlit Cloud: secrets からトークンを取得
+    try:
+        import streamlit as st
+        if "GOOGLE_TOKEN" in st.secrets:
+            token_data = json.loads(st.secrets["GOOGLE_TOKEN"])
+            creds = Credentials.from_authorized_user_info(token_data, SCOPES)
+    except Exception:
+        pass
+
+    # ローカル: token.json から取得
+    if creds is None and os.path.exists(config.GOOGLE_TOKEN_FILE):
         creds = Credentials.from_authorized_user_file(config.GOOGLE_TOKEN_FILE, SCOPES)
 
+    # トークンの更新 or 新規取得
     if not creds or not creds.valid:
         if creds and creds.expired and creds.refresh_token:
             creds.refresh(Request())
         else:
+            from google_auth_oauthlib.flow import InstalledAppFlow
             flow = InstalledAppFlow.from_client_secrets_file(
                 config.GOOGLE_CREDENTIALS_FILE, SCOPES
             )
             creds = flow.run_local_server(port=0)
 
-        with open(config.GOOGLE_TOKEN_FILE, "w") as token:
-            token.write(creds.to_json())
+        # ローカルの場合のみ token.json を更新
+        if not os.environ.get("STREAMLIT_SERVER_HEADLESS"):
+            with open(config.GOOGLE_TOKEN_FILE, "w") as token:
+                token.write(creds.to_json())
 
     return creds
 
