@@ -41,14 +41,16 @@ def get_user_id(username: str) -> str:
     return str(response.data.id)
 
 
-def get_todays_tweets(user_id: str) -> list[dict]:
+def get_todays_tweets(user_id: str, days: int = 2) -> list[dict]:
     """
-    指定ユーザーの当日（JST）の投稿を全件取得する
+    指定ユーザーの直近N日間（JST）の投稿を全件取得する
 
     Parameters
     ----------
     user_id : str
         X のユーザーID
+    days : int
+        取得対象の日数（デフォルト: 2 = 今日と昨日）
 
     Returns
     -------
@@ -56,8 +58,11 @@ def get_todays_tweets(user_id: str) -> list[dict]:
         投稿データのリスト。各要素は id / text / in_reply_to_user_id /
         created_at / referenced_tweets を含む dict
     """
+    from datetime import timedelta
+
     today_jst: date = datetime.now(tz=config.TIMEZONE).date()
-    start_dt = datetime.combine(today_jst, time.min).replace(tzinfo=config.TIMEZONE)
+    start_date = today_jst - timedelta(days=days - 1)
+    start_dt = datetime.combine(start_date, time.min).replace(tzinfo=config.TIMEZONE)
     end_dt = datetime.combine(today_jst, time.max).replace(tzinfo=config.TIMEZONE)
 
     client = _build_client()
