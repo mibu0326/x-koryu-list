@@ -47,14 +47,14 @@ def run(username: str, log=print) -> dict:
 
     # 4. 重複除外
     unique_user_ids = deduplicate_users(replied_user_ids)
-    log(f"返信先（重複除外後）: {len(unique_user_ids)} 件")
+    log(f"交流先（重複除外後）: {len(unique_user_ids)} 件")
 
     if not unique_user_ids:
-        log("当日の返信先が0件でした。")
+        log("当日の交流先が0件でした。")
         return {"rows": [], "url": None, "tweet_count": len(tweets), "reply_count": 0}
 
     # 5. ユーザーID → スクリーンネーム変換
-    log("返信先のユーザー名を取得中...")
+    log("交流先のユーザー名を取得中...")
     id_to_username = x_client.get_usernames_by_ids(unique_user_ids)
 
     # 6. 出力行を生成

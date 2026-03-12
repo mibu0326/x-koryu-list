@@ -10,7 +10,7 @@ from app import run
 st.set_page_config(page_title="X 交流リスト作成", page_icon="📋", layout="centered")
 
 st.title("📋 X 交流リスト作成")
-st.caption("指定アカウントの当日の返信先を一覧化し、Google スプレッドシートに出力します")
+st.caption("指定アカウントの当日の交流先を一覧化し、Google スプレッドシートに出力します")
 
 st.divider()
 
@@ -39,11 +39,11 @@ if st.button("実行", type="primary", disabled=not username):
         # 結果サマリー
         col1, col2 = st.columns(2)
         col1.metric("取得した投稿数", result["tweet_count"])
-        col2.metric("返信先アカウント数", result["reply_count"])
+        col2.metric("交流先アカウント数", result["reply_count"])
 
         if result["rows"]:
             # テーブル表示
-            st.subheader("返信先一覧")
+            st.subheader("交流先一覧")
             st.dataframe(
                 result["rows"],
                 column_config={
@@ -63,7 +63,7 @@ if st.button("実行", type="primary", disabled=not username):
                     type="primary",
                 )
         else:
-            st.info("当日の返信先が0件でした。")
+            st.info("当日の交流先が0件でした。")
 
     except ValueError as e:
         status.update(label="エラー", state="error")
