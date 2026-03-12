@@ -1,0 +1,13 @@
+# 秘密情報
+.env
+credentials.json
+service_account.json
+token.json
+
+# Python
+__pycache__/
+*.pyc
+
+# IDE
+.vscode/
+.idea/
