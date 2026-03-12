@@ -51,7 +51,9 @@ def _build_creds() -> Credentials:
             )
             is_cloud = True
     except Exception as e:
-        print(f"[DEBUG] Secrets読み取りエラー: {type(e).__name__}: {e}")
+        raise RuntimeError(
+            f"Secretsからのトークン読み取りに失敗: {type(e).__name__}: {e}"
+        ) from e
 
     # ローカル: token.json から取得
     if creds is None and os.path.exists(config.GOOGLE_TOKEN_FILE):
