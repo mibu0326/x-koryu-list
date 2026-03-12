@@ -1,10 +1,12 @@
 """
 候補収集エンジン
 3つの探索入口を統合し、ループ構造で候補を収集・重複除外する
+探索後にスクリーニング・スコアリングを行い、上位候補を返す
 """
 
 from candidate import Candidate
 from follow_explorer import explore_by_following
+from screener import get_following_ids, screen_candidates
 from search_explorer import explore_by_search
 from timeline_explorer import explore_by_timeline
 from x_client import get_user_info
@@ -17,13 +19,15 @@ def collect_candidates(
     log=print,
 ) -> list[Candidate]:
     """
-    3入口ループ探索で候補を収集する
+    3入口ループ探索 → スクリーニング → スコア順で候補を返す
 
     処理の流れ:
-    1. 検索から候補を集める
-    2. 対象ユーザーのタイムラインから候補を集める
-    3. 見つかった候補のフォロー欄からさらに探す
-    4. 目標件数に達するか、探索効率が下がるまで繰り返す
+    1. 起点ユーザーのフォロー済み一覧を取得
+    2. 検索から候補を集める
+    3. 対象ユーザーのタイムラインから候補を集める
+    4. 見つかった候補のフォロー欄からさらに探す
+    5. スクリーニング（5条件で絞り込み）
+    6. スコア降順でソート、上位を返す
 
     Parameters
     ----------
@@ -39,12 +43,15 @@ def collect_candidates(
     Returns
     -------
     list[Candidate]
-        重複除外済みの候補リスト
+        スクリーニング・スコアリング済みの候補リスト（スコア降順）
     """
     # 起点ユーザーの情報を取得
     log("起点ユーザーの情報を取得中...")
     origin_user = get_user_info(username)
     origin_id = origin_user["user_id"]
+
+    # フォロー済みアカウントを先に取得（除外用）
+    following_ids = get_following_ids(origin_id, log=log)
 
     # 重複管理: user_id → Candidate
     seen: dict[str, Candidate] = {}
@@ -53,7 +60,6 @@ def collect_candidates(
         """候補を追加し、新規追加数を返す"""
         added = 0
         for c in new_candidates:
-            # 起点ユーザー自身は除外
             if c.user_id == origin_id:
                 continue
             if c.user_id not in seen:
@@ -67,35 +73,23 @@ def collect_candidates(
     added = _add_candidates(search_candidates)
     log(f"  検索合計: +{added} 件（累計: {len(seen)} 件）")
 
-    if len(seen) >= target_count:
-        return _finalize(seen, target_count)
-
     # === Step 2: タイムラインから探す ===
     log("\n【タイムラインから探す】")
     timeline_candidates = explore_by_timeline(origin_id, username, log=log)
     added = _add_candidates(timeline_candidates)
     log(f"  タイムライン合計: +{added} 件（累計: {len(seen)} 件）")
 
-    if len(seen) >= target_count:
-        return _finalize(seen, target_count)
-
     # === Step 3: フォロー欄から探す（ループ） ===
     log("\n【フォロー欄から探す】")
-
-    # まず起点ユーザーのフォロー欄
     follow_candidates = explore_by_following(origin_id, username, log=log)
     added = _add_candidates(follow_candidates)
     log(f"  フォロー欄合計: +{added} 件（累計: {len(seen)} 件）")
 
-    # 発見済み候補のフォロー欄を掘り下げる（ループ）
-    # 新しく見つかった候補の中からフォロー欄を探索する
     candidates_to_expand = [
         c for c in follow_candidates if c.user_id in seen
     ]
 
     for loop_i in range(max_loops):
-        if len(seen) >= target_count:
-            break
         if not candidates_to_expand:
             log("  → 掘り下げ対象がなくなりました")
             break
@@ -105,10 +99,7 @@ def collect_candidates(
         next_expand: list[Candidate] = []
         prev_count = len(seen)
 
-        # 最大5件のアカウントのフォロー欄を掘る
         for c in candidates_to_expand[:5]:
-            if len(seen) >= target_count:
-                break
             sub_candidates = explore_by_following(
                 c.user_id, c.username, max_results=100, log=log
             )
@@ -121,19 +112,36 @@ def collect_candidates(
         loop_added = len(seen) - prev_count
         log(f"  ループ {loop_i + 1} 合計: +{loop_added} 件（累計: {len(seen)} 件）")
 
-        # 新規が少ない場合は効率が下がっているので終了
         if loop_added < 5:
             log("  → 探索効率が低下したためループ終了")
             break
 
         candidates_to_expand = next_expand
 
-    return _finalize(seen, target_count)
+    # === Step 4: スクリーニング ===
+    all_candidates = list(seen.values())
+    screened = screen_candidates(
+        all_candidates,
+        origin_user_id=origin_id,
+        following_ids=following_ids,
+        log=log,
+    )
 
+    # === Step 5: スコア降順ソート ===
+    screened.sort(key=lambda c: c.score, reverse=True)
 
-def _finalize(seen: dict[str, Candidate], target_count: int) -> list[Candidate]:
-    """候補リストを確定する（上限件数で切る）"""
-    candidates = list(seen.values())
-    if len(candidates) > target_count:
-        candidates = candidates[:target_count]
-    return candidates
+    # 選定理由を生成
+    for c in screened:
+        reasons = []
+        if c.matched_conditions:
+            reasons.extend(c.matched_conditions)
+        if c.post_check_result:
+            reasons.append(c.post_check_result)
+        if c.reply_check_result:
+            reasons.append(c.reply_check_result)
+        c.reason = " / ".join(reasons) if reasons else "基本条件適合"
+
+    # 上位 target_count 件を返す
+    result = screened[:target_count]
+    log(f"\n最終結果: {len(result)} 件（スコア順）")
+    return result
