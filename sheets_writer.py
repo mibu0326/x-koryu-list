@@ -35,8 +35,12 @@ def _build_creds() -> Credentials:
     try:
         import streamlit as st
         if "GOOGLE_TOKEN" in st.secrets:
-            token_str = st.secrets["GOOGLE_TOKEN"]
-            token_data = json.loads(token_str)
+            token_raw = st.secrets["GOOGLE_TOKEN"]
+            # TOML パース結果が文字列なら JSON として解析、dict ならそのまま使う
+            if isinstance(token_raw, str):
+                token_data = json.loads(token_raw)
+            else:
+                token_data = dict(token_raw)
             creds = Credentials(
                 token=token_data.get("token"),
                 refresh_token=token_data.get("refresh_token"),
@@ -46,8 +50,8 @@ def _build_creds() -> Credentials:
                 scopes=SCOPES,
             )
             is_cloud = True
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"[DEBUG] Secrets読み取りエラー: {type(e).__name__}: {e}")
 
     # ローカル: token.json から取得
     if creds is None and os.path.exists(config.GOOGLE_TOKEN_FILE):
@@ -61,7 +65,19 @@ def _build_creds() -> Credentials:
             )
             creds = flow.run_local_server(port=0)
         else:
-            raise RuntimeError("Google認証情報が見つかりません。")
+            # デバッグ情報
+            has_secrets = False
+            try:
+                import streamlit as st
+                has_secrets = "GOOGLE_TOKEN" in st.secrets
+            except Exception:
+                pass
+            raise RuntimeError(
+                f"Google認証情報が見つかりません。"
+                f" secrets有={has_secrets},"
+                f" token.json有={os.path.exists(config.GOOGLE_TOKEN_FILE)},"
+                f" credentials.json有={os.path.exists(config.GOOGLE_CREDENTIALS_FILE)}"
+            )
 
     # トークンが期限切れならリフレッシュ
     if not creds.valid and creds.refresh_token:
