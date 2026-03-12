@@ -31,17 +31,16 @@ def _build_creds() -> Credentials:
     creds = None
     is_cloud = False
 
-    # Streamlit Cloud: secrets からトークンを取得
+    # Streamlit Cloud: secrets から個別キーでトークンを取得
     try:
         import streamlit as st
-        if "GOOGLE_TOKEN" in st.secrets:
-            token_section = st.secrets["GOOGLE_TOKEN"]
+        if "GOOGLE_REFRESH_TOKEN" in st.secrets:
             creds = Credentials(
-                token=token_section["token"],
-                refresh_token=token_section["refresh_token"],
-                token_uri=token_section["token_uri"],
-                client_id=token_section["client_id"],
-                client_secret=token_section["client_secret"],
+                token=None,
+                refresh_token=st.secrets["GOOGLE_REFRESH_TOKEN"],
+                token_uri="https://oauth2.googleapis.com/token",
+                client_id=st.secrets["GOOGLE_CLIENT_ID"],
+                client_secret=st.secrets["GOOGLE_CLIENT_SECRET"],
                 scopes=SCOPES,
             )
             is_cloud = True
