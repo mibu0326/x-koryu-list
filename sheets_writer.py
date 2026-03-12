@@ -29,13 +29,23 @@ def _build_creds() -> Credentials:
     ローカル: token.json を使用（なければブラウザ認証）
     """
     creds = None
+    is_cloud = False
 
     # Streamlit Cloud: secrets からトークンを取得
     try:
         import streamlit as st
         if "GOOGLE_TOKEN" in st.secrets:
-            token_data = json.loads(st.secrets["GOOGLE_TOKEN"])
-            creds = Credentials.from_authorized_user_info(token_data, SCOPES)
+            token_str = st.secrets["GOOGLE_TOKEN"]
+            token_data = json.loads(token_str)
+            creds = Credentials(
+                token=token_data.get("token"),
+                refresh_token=token_data.get("refresh_token"),
+                token_uri=token_data.get("token_uri"),
+                client_id=token_data.get("client_id"),
+                client_secret=token_data.get("client_secret"),
+                scopes=SCOPES,
+            )
+            is_cloud = True
     except Exception:
         pass
 
@@ -43,28 +53,24 @@ def _build_creds() -> Credentials:
     if creds is None and os.path.exists(config.GOOGLE_TOKEN_FILE):
         creds = Credentials.from_authorized_user_file(config.GOOGLE_TOKEN_FILE, SCOPES)
 
-    # トークンの更新 or 新規取得
-    if not creds or not creds.valid:
-        if creds and creds.expired and creds.refresh_token:
-            creds.refresh(Request())
-        elif os.path.exists(config.GOOGLE_CREDENTIALS_FILE):
-            # ローカルのみ: ブラウザ認証
+    if creds is None:
+        if os.path.exists(config.GOOGLE_CREDENTIALS_FILE):
             from google_auth_oauthlib.flow import InstalledAppFlow
             flow = InstalledAppFlow.from_client_secrets_file(
                 config.GOOGLE_CREDENTIALS_FILE, SCOPES
             )
             creds = flow.run_local_server(port=0)
         else:
-            raise RuntimeError(
-                "Google認証に失敗しました。トークンが期限切れの可能性があります。"
-                "ローカルで python app.py を実行して token.json を再生成し、"
-                "Streamlit Secrets の GOOGLE_TOKEN を更新してください。"
-            )
+            raise RuntimeError("Google認証情報が見つかりません。")
 
-        # ローカルの場合のみ token.json を更新
-        if os.path.exists(config.GOOGLE_CREDENTIALS_FILE):
-            with open(config.GOOGLE_TOKEN_FILE, "w") as token:
-                token.write(creds.to_json())
+    # トークンが期限切れならリフレッシュ
+    if not creds.valid and creds.refresh_token:
+        creds.refresh(Request())
+
+    # ローカルの場合のみ token.json を更新
+    if not is_cloud:
+        with open(config.GOOGLE_TOKEN_FILE, "w") as token:
+            token.write(creds.to_json())
 
     return creds
 
