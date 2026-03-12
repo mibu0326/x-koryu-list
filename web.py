@@ -1,30 +1,46 @@
 """
 Streamlit Web UI
-交流リスト作成アプリの画面
+交流候補リスト作成アプリの画面
 """
 
 import streamlit as st
 
 from app import run
 
-st.set_page_config(page_title="X 交流リスト作成", page_icon="📋", layout="centered")
+st.set_page_config(
+    page_title="X 交流候補リスト作成",
+    page_icon="📋",
+    layout="wide",
+)
 
-st.title("📋 X 交流リスト作成")
-st.caption("指定アカウントの当日の交流先を一覧化し、Google スプレッドシートに出力します")
+st.title("📋 X 交流候補リスト作成")
+st.caption(
+    "指定アカウントを起点に、今日これから交流すべき投資系アカウントを探索し、"
+    "候補リストを Google スプレッドシートに出力します"
+)
 
 st.divider()
 
-username = st.text_input(
-    "X アカウント名",
-    placeholder="example_user",
-    help="@ なしで入力してください",
-)
+col_input1, col_input2 = st.columns([3, 1])
+with col_input1:
+    username = st.text_input(
+        "起点 X アカウント名",
+        placeholder="example_user",
+        help="@ なしで入力してください",
+    )
+with col_input2:
+    target_count = st.number_input(
+        "目標件数",
+        min_value=10,
+        max_value=100,
+        value=100,
+        step=10,
+    )
 
-if st.button("実行", type="primary", disabled=not username):
+if st.button("探索開始", type="primary", disabled=not username):
     username = username.strip().lstrip("@")
 
-    # 進捗表示エリア
-    status = st.status("処理中...", expanded=True)
+    status = st.status("探索中...（数分かかります）", expanded=True)
     log_area = status.empty()
     logs: list[str] = []
 
@@ -33,37 +49,39 @@ if st.button("実行", type="primary", disabled=not username):
         log_area.code("\n".join(logs), language=None)
 
     try:
-        result = run(username, log=log)
+        result = run(username, target_count=target_count, log=log)
         status.update(label="完了", state="complete", expanded=False)
 
         # 結果サマリー
-        col1, col2 = st.columns(2)
-        col1.metric("取得した投稿数", result["tweet_count"])
-        col2.metric("交流先アカウント数", result["reply_count"])
+        st.metric("交流候補数", f"{result['candidate_count']} 件")
 
         if result["rows"]:
-            # テーブル表示
-            st.subheader("交流先一覧")
+            st.subheader("交流候補一覧")
             st.dataframe(
                 result["rows"],
                 column_config={
                     "account_name": st.column_config.TextColumn("アカウント名"),
                     "url": st.column_config.LinkColumn("URL"),
+                    "score": st.column_config.NumberColumn(
+                        "スコア", format="%.1f"
+                    ),
+                    "source_type": st.column_config.TextColumn("探索元"),
+                    "reason": st.column_config.TextColumn("選定理由"),
+                    "discovered_from": st.column_config.TextColumn("発見経路"),
                 },
                 use_container_width=True,
                 hide_index=True,
             )
 
-            # スプレッドシートリンク
             if result["url"]:
-                st.success(f"スプレッドシートに出力しました")
+                st.success("スプレッドシートに出力しました")
                 st.link_button(
                     "📊 スプレッドシートを開く",
                     result["url"],
                     type="primary",
                 )
         else:
-            st.info("当日の交流先が0件でした。")
+            st.info("条件に合う候補が見つかりませんでした。")
 
     except ValueError as e:
         status.update(label="エラー", state="error")

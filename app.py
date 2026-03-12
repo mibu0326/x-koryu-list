@@ -1,71 +1,54 @@
 """
 メインエントリーポイント
-Xアカウント名を受け取り、当日の返信先ユーザーをスプレッドシートに出力する
+Xアカウントを起点に、交流すべき投資系アカウント候補を探索・スクリーニングし、
+スプレッドシートに出力する
 """
 
 import sys
 
-import x_client
-from extract_replied_users import (
-    build_user_rows,
-    deduplicate_users,
-    extract_reply_targets,
-)
+from collector import collect_candidates
 from sheets_writer import write_rows_to_sheet
 
 
-def run(username: str, log=print) -> dict:
+def run(username: str, target_count: int = 100, log=print) -> dict:
     """
-    指定ユーザーの当日の返信先アカウント一覧をスプレッドシートに出力する
+    指定ユーザーを起点に交流候補リストを作成・出力する
 
     Parameters
     ----------
     username : str
-        X のスクリーンネーム（@ なし）
+        起点の X アカウント名（@ なし）
+    target_count : int
+        目標候補数（デフォルト: 100）
     log : callable
-        進捗メッセージの出力先（デフォルトは print）
+        進捗メッセージの出力先
 
     Returns
     -------
     dict
-        {"rows": list[dict], "url": str | None, "tweet_count": int, "reply_count": int}
+        {"rows": list[dict], "url": str | None, "candidate_count": int}
     """
-    log(f"対象アカウント: @{username}")
+    log(f"起点アカウント: @{username}")
+    log(f"目標件数: {target_count} 件")
 
-    # 1. ユーザーID取得
-    log("ユーザーIDを取得中...")
-    user_id = x_client.get_user_id(username)
-    log(f"ユーザーID: {user_id}")
+    # 1. 探索 + スクリーニング + スコアリング
+    candidates = collect_candidates(
+        username, target_count=target_count, log=log
+    )
 
-    # 2. 当日の投稿を取得
-    log("当日の投稿を取得中...")
-    tweets = x_client.get_todays_tweets(user_id)
-    log(f"取得した投稿数: {len(tweets)}")
+    if not candidates:
+        log("候補が見つかりませんでした。")
+        return {"rows": [], "url": None, "candidate_count": 0}
 
-    # 3. 返信先ユーザーIDを抽出
-    replied_user_ids = extract_reply_targets(tweets)
+    # 2. 出力行を生成
+    rows = [c.to_row() for c in candidates]
 
-    # 4. 重複除外
-    unique_user_ids = deduplicate_users(replied_user_ids)
-    log(f"交流先（重複除外後）: {len(unique_user_ids)} 件")
-
-    if not unique_user_ids:
-        log("当日の交流先が0件でした。")
-        return {"rows": [], "url": None, "tweet_count": len(tweets), "reply_count": 0}
-
-    # 5. ユーザーID → スクリーンネーム変換
-    log("交流先のユーザー名を取得中...")
-    id_to_username = x_client.get_usernames_by_ids(unique_user_ids)
-
-    # 6. 出力行を生成
-    rows = build_user_rows(id_to_username)
-
-    # 7. スプレッドシートに出力
-    log("スプレッドシートに書き込み中...")
+    # 3. スプレッドシートに出力
+    log("\nスプレッドシートに書き込み中...")
     url = write_rows_to_sheet(rows, username)
     log("完了しました。")
 
-    return {"rows": rows, "url": url, "tweet_count": len(tweets), "reply_count": len(unique_user_ids)}
+    return {"rows": rows, "url": url, "candidate_count": len(candidates)}
 
 
 def main() -> None:

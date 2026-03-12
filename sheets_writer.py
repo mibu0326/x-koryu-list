@@ -44,10 +44,8 @@ def _build_creds() -> Credentials:
                 scopes=SCOPES,
             )
             is_cloud = True
-    except Exception as e:
-        raise RuntimeError(
-            f"Secretsからのトークン読み取りに失敗: {type(e).__name__}: {e}"
-        ) from e
+    except Exception:
+        pass  # ローカル環境では secrets がないので無視
 
     # ローカル: token.json から取得
     if creds is None and os.path.exists(config.GOOGLE_TOKEN_FILE):
@@ -157,8 +155,18 @@ def write_rows_to_sheet(rows: list[dict], username: str) -> str | None:
     spreadsheet = gc.open_by_key(spreadsheet_id)
     worksheet = spreadsheet.sheet1
 
-    header = ["account_name", "url"]
-    values = [header] + [[row["account_name"], row["url"]] for row in rows]
+    header = ["account_name", "url", "score", "source_type", "discovered_from", "reason"]
+    values = [header] + [
+        [
+            row.get("account_name", ""),
+            row.get("url", ""),
+            row.get("score", 0),
+            row.get("source_type", ""),
+            row.get("discovered_from", ""),
+            row.get("reason", ""),
+        ]
+        for row in rows
+    ]
     worksheet.update(range_name="A1", values=values)
 
     url = f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}"
