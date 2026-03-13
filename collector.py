@@ -138,9 +138,9 @@ def collect_candidates(
         reasons = []
         if c.matched_conditions:
             reasons.extend(c.matched_conditions)
-        if c.post_check_result:
+        if c.post_check_result and c.post_check_result not in ("取得スキップ", "普通"):
             reasons.append(c.post_check_result)
-        if c.reply_check_result:
+        if c.reply_check_result and c.reply_check_result not in ("取得スキップ",):
             reasons.append(c.reply_check_result)
         c.reason = " / ".join(reasons) if reasons else "基本条件適合"
 

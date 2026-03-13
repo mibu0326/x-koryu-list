@@ -10,11 +10,31 @@
 5. 返信習慣判定（API呼び出し必要）
 """
 
+import time
+
 import tweepy
 
 from candidate import Candidate
 from categories import Category
 from x_client import _build_client, get_user_following
+
+
+def _get_user_tweets_safe(client, user_id: str, tweet_fields: list[str], max_retries: int = 2):
+    """レート制限対応付きでユーザーのツイートを取得する"""
+    for attempt in range(max_retries + 1):
+        try:
+            return client.get_users_tweets(
+                id=user_id,
+                max_results=20,
+                tweet_fields=tweet_fields,
+            )
+        except tweepy.TooManyRequests:
+            if attempt < max_retries:
+                time.sleep(15)
+            else:
+                raise
+        except Exception:
+            raise
 
 
 def get_following_ids(user_id: str, log=print) -> set[str]:
@@ -67,13 +87,9 @@ def check_post_content(candidate: Candidate, category: Category) -> tuple[str, f
     client = _build_client()
 
     try:
-        response = client.get_users_tweets(
-            id=candidate.user_id,
-            max_results=20,
-            tweet_fields=["text"],
-        )
+        response = _get_user_tweets_safe(client, candidate.user_id, ["text"])
     except Exception:
-        return "取得失敗", 0.0
+        return "取得スキップ", 0.0
 
     if response.data is None:
         return "投稿なし", 0.0
@@ -106,13 +122,11 @@ def check_reply_behavior(candidate: Candidate) -> tuple[str, float]:
     client = _build_client()
 
     try:
-        response = client.get_users_tweets(
-            id=candidate.user_id,
-            max_results=20,
-            tweet_fields=["in_reply_to_user_id", "referenced_tweets"],
+        response = _get_user_tweets_safe(
+            client, candidate.user_id, ["in_reply_to_user_id", "referenced_tweets"]
         )
     except Exception:
-        return "取得失敗", 0.0
+        return "取得スキップ", 0.0
 
     if response.data is None:
         return "投稿なし", 0.0
@@ -197,7 +211,7 @@ def screen_candidates(
     log(f"  投稿内容・返信習慣を詳細チェック中（最大150件）...")
     check_limit = 150
     for i, c in enumerate(candidates[:check_limit]):
-        if (i + 1) % 20 == 0:
+        if (i + 1) % 10 == 0:
             log(f"    {i + 1}/{min(len(candidates), check_limit)} 件チェック済み")
 
         # 条件3: 投稿内容
