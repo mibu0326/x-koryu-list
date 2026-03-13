@@ -101,7 +101,7 @@ def collect_candidates(
         next_expand: list[Candidate] = []
         prev_count = len(seen)
 
-        for c in candidates_to_expand[:5]:
+        for c in candidates_to_expand[:3]:
             sub_candidates = explore_by_following(
                 c.user_id, c.username, max_results=100, log=log
             )

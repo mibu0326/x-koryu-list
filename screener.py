@@ -52,7 +52,7 @@ def get_following_ids(user_id: str, log=print) -> set[str]:
         フォロー中ユーザーIDのセット
     """
     log("フォロー済みアカウント一覧を取得中...")
-    following = get_user_following(user_id, max_results=5000)
+    following = get_user_following(user_id, max_results=1000)
     ids = {u["user_id"] for u in following}
     log(f"  → {len(ids)} 件のフォロー済みアカウントを取得")
     return ids
@@ -74,26 +74,31 @@ def check_follower_balance(candidate: Candidate) -> bool:
     return (candidate.followers_count / 10) < candidate.following_count
 
 
-def check_post_content(candidate: Candidate, category: Category) -> tuple[str, float]:
+def check_posts_and_replies(
+    candidate: Candidate, category: Category,
+) -> tuple[str, float, str, float]:
     """
-    条件3: 直近の投稿内容を確認する
+    条件3+4: 投稿内容と返信習慣を1回のAPI呼び出しでまとめて判定する
 
     Returns
     -------
-    tuple[str, float]
-        (判定結果テキスト, スコア加減点)
-        スコア: +値=OK傾向, -値=NG傾向
+    tuple[str, float, str, float]
+        (投稿判定テキスト, 投稿スコア, 返信判定テキスト, 返信スコア)
     """
     client = _build_client()
 
     try:
-        response = _get_user_tweets_safe(client, candidate.user_id, ["text"])
+        response = _get_user_tweets_safe(
+            client, candidate.user_id,
+            ["text", "in_reply_to_user_id", "referenced_tweets"],
+        )
     except Exception:
-        return "取得スキップ", 0.0
+        return "取得スキップ", 0.0, "取得スキップ", 0.0
 
     if response.data is None:
-        return "投稿なし", 0.0
+        return "投稿なし", 0.0, "投稿なし", 0.0
 
+    # --- 投稿内容チェック ---
     texts = [t.text for t in response.data]
     all_text = " ".join(texts).lower()
 
@@ -101,53 +106,30 @@ def check_post_content(candidate: Candidate, category: Category) -> tuple[str, f
     ok_count = sum(1 for kw in category.ok_post_keywords if kw.lower() in all_text)
 
     if ng_count >= 3 and ok_count == 0:
-        return "NG傾向（会話しにくい投稿中心）", -2.0
+        post_result, post_score = "NG傾向（会話しにくい投稿中心）", -2.0
     elif ok_count >= 2:
-        return "OK（会話しやすい投稿あり）", 2.0
+        post_result, post_score = "OK（会話しやすい投稿あり）", 2.0
     elif ok_count >= 1:
-        return "やや良好", 1.0
+        post_result, post_score = "やや良好", 1.0
     else:
-        return "普通", 0.0
+        post_result, post_score = "普通", 0.0
 
-
-def check_reply_behavior(candidate: Candidate) -> tuple[str, float]:
-    """
-    条件4: 返信習慣があるかを確認する
-
-    Returns
-    -------
-    tuple[str, float]
-        (判定結果テキスト, スコア加減点)
-    """
-    client = _build_client()
-
-    try:
-        response = _get_user_tweets_safe(
-            client, candidate.user_id, ["in_reply_to_user_id", "referenced_tweets"]
-        )
-    except Exception:
-        return "取得スキップ", 0.0
-
-    if response.data is None:
-        return "投稿なし", 0.0
-
-    reply_count = 0
-    for tweet in response.data:
-        if tweet.in_reply_to_user_id:
-            reply_count += 1
-
+    # --- 返信習慣チェック ---
+    reply_count = sum(1 for t in response.data if t.in_reply_to_user_id)
     total = len(response.data)
+
     if total == 0:
-        return "投稿なし", 0.0
-
-    reply_ratio = reply_count / total
-
-    if reply_ratio >= 0.3:
-        return f"返信習慣あり（{reply_count}/{total}件）", 2.0
-    elif reply_ratio >= 0.1:
-        return f"返信あり（{reply_count}/{total}件）", 1.0
+        reply_result, reply_score = "投稿なし", 0.0
     else:
-        return f"返信少なめ（{reply_count}/{total}件）", -1.0
+        reply_ratio = reply_count / total
+        if reply_ratio >= 0.3:
+            reply_result, reply_score = f"返信習慣あり（{reply_count}/{total}件）", 2.0
+        elif reply_ratio >= 0.1:
+            reply_result, reply_score = f"返信あり（{reply_count}/{total}件）", 1.0
+        else:
+            reply_result, reply_score = f"返信少なめ（{reply_count}/{total}件）", -1.0
+
+    return post_result, post_score, reply_result, reply_score
 
 
 def screen_candidates(
@@ -206,21 +188,16 @@ def screen_candidates(
     candidates = passed
     log(f"  フォロワーバランス判定後: {len(candidates)} 件（-{prev - len(candidates)}）")
 
-    # フェーズ4: 条件3 & 4 - 投稿内容 + 返信習慣（コスト: 高）
-    # 上位候補のみ詳細チェック（API節約）
-    log(f"  投稿内容・返信習慣を詳細チェック中（最大150件）...")
-    check_limit = 150
+    # フェーズ4: 条件3 & 4 - 投稿内容 + 返信習慣（1API呼び出しで両方判定）
+    check_limit = min(len(candidates), 120)
+    log(f"  投稿内容・返信習慣を詳細チェック中（{check_limit}件）...")
     for i, c in enumerate(candidates[:check_limit]):
         if (i + 1) % 10 == 0:
-            log(f"    {i + 1}/{min(len(candidates), check_limit)} 件チェック済み")
+            log(f"    {i + 1}/{check_limit} 件チェック済み")
 
-        # 条件3: 投稿内容
-        post_result, post_score = check_post_content(c, category)
+        post_result, post_score, reply_result, reply_score = check_posts_and_replies(c, category)
         c.post_check_result = post_result
         c.score += post_score
-
-        # 条件4: 返信習慣
-        reply_result, reply_score = check_reply_behavior(c)
         c.reply_check_result = reply_result
         c.score += reply_score
 
