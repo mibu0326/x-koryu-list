@@ -4,6 +4,9 @@ credentials.json
 service_account.json
 token.json
 
+# キャッシュ
+daily_cache.json
+
 # Python
 __pycache__/
 *.pyc

@@ -2,12 +2,9 @@
 スクリーニングエンジン
 候補アカウントに対して共通条件で判定を行う
 
-判定順序（APIコストの安い順）:
-1. フォロー済み除外（事前取得済みデータ）
-2. プロフィール判定（既存データ）
-3. フォロワー/フォローバランス（既存データ）
-4. 投稿内容判定（API呼び出し必要）
-5. 返信習慣判定（API呼び出し必要）
+二段階方式:
+  一次判定（API不要）: フォロー除外 → プロフィール → フォロワーバランス
+  二次判定（API必要）: 上位候補のみ投稿内容+返信習慣を5件で判定
 """
 
 import time
@@ -19,13 +16,16 @@ from categories import Category
 from x_client import _build_client, get_user_following
 
 
-def _get_user_tweets_safe(client, user_id: str, tweet_fields: list[str], max_retries: int = 2):
+def _get_user_tweets_safe(
+    client, user_id: str, tweet_fields: list[str],
+    max_results: int = 5, max_retries: int = 1,
+):
     """レート制限対応付きでユーザーのツイートを取得する"""
     for attempt in range(max_retries + 1):
         try:
             return client.get_users_tweets(
                 id=user_id,
-                max_results=20,
+                max_results=max(max_results, 5),
                 tweet_fields=tweet_fields,
             )
         except tweepy.TooManyRequests:
@@ -38,21 +38,9 @@ def _get_user_tweets_safe(client, user_id: str, tweet_fields: list[str], max_ret
 
 
 def get_following_ids(user_id: str, log=print) -> set[str]:
-    """
-    対象ユーザーがフォローしている全アカウントのIDを取得する
-
-    Parameters
-    ----------
-    user_id : str
-        対象ユーザーのID
-
-    Returns
-    -------
-    set[str]
-        フォロー中ユーザーIDのセット
-    """
+    """対象ユーザーがフォローしているアカウントのIDを取得する"""
     log("フォロー済みアカウント一覧を取得中...")
-    following = get_user_following(user_id, max_results=1000)
+    following = get_user_following(user_id, max_results=500)
     ids = {u["user_id"] for u in following}
     log(f"  → {len(ids)} 件のフォロー済みアカウントを取得")
     return ids
@@ -70,7 +58,7 @@ def check_category_profile(candidate: Candidate, category: Category) -> bool:
 def check_follower_balance(candidate: Candidate) -> bool:
     """条件2: フォロワー数 ÷ 10 < フォロー数"""
     if candidate.followers_count == 0:
-        return True  # フォロワー0は新規アカウントの可能性、一旦通す
+        return True
     return (candidate.followers_count / 10) < candidate.following_count
 
 
@@ -78,12 +66,7 @@ def check_posts_and_replies(
     candidate: Candidate, category: Category,
 ) -> tuple[str, float, str, float]:
     """
-    条件3+4: 投稿内容と返信習慣を1回のAPI呼び出しでまとめて判定する
-
-    Returns
-    -------
-    tuple[str, float, str, float]
-        (投稿判定テキスト, 投稿スコア, 返信判定テキスト, 返信スコア)
+    条件3+4: 投稿内容と返信習慣を1回のAPI呼び出しで判定する（5件取得）
     """
     client = _build_client()
 
@@ -91,6 +74,7 @@ def check_posts_and_replies(
         response = _get_user_tweets_safe(
             client, candidate.user_id,
             ["text", "in_reply_to_user_id", "referenced_tweets"],
+            max_results=5,
         )
     except Exception:
         return "取得スキップ", 0.0, "取得スキップ", 0.0
@@ -105,7 +89,7 @@ def check_posts_and_replies(
     ng_count = sum(1 for kw in category.ng_post_keywords if kw.lower() in all_text)
     ok_count = sum(1 for kw in category.ok_post_keywords if kw.lower() in all_text)
 
-    if ng_count >= 3 and ok_count == 0:
+    if ng_count >= 2 and ok_count == 0:
         post_result, post_score = "NG傾向（会話しにくい投稿中心）", -2.0
     elif ok_count >= 2:
         post_result, post_score = "OK（会話しやすい投稿あり）", 2.0
@@ -137,38 +121,26 @@ def screen_candidates(
     origin_user_id: str,
     following_ids: set[str],
     category: Category | None = None,
+    deep_check_limit: int = 50,
     log=print,
 ) -> list[Candidate]:
     """
-    候補リストをスクリーニングする
+    二段階スクリーニング
 
-    APIコストの安い条件から順にチェックし、
-    不合格の候補は早期に除外する
-
-    Parameters
-    ----------
-    candidates : list[Candidate]
-        探索で見つかった候補リスト
-    origin_user_id : str
-        起点ユーザーのID
-    following_ids : set[str]
-        起点ユーザーがフォロー済みのユーザーIDセット
-    log : callable
-        進捗出力
-
-    Returns
-    -------
-    list[Candidate]
-        スクリーニング通過した候補リスト
+    一次判定（API不要）: フォロー除外 → プロフィール → バランス
+    二次判定（API必要）: 一次通過の上位 deep_check_limit 件のみ
     """
     total = len(candidates)
     log(f"\nスクリーニング開始: {total} 件の候補")
 
-    # フェーズ1: フォロー済み除外（コスト: 0）
+    # === 一次判定（API呼び出しなし） ===
+    log("  【一次判定】")
+
+    # フォロー済み除外
     candidates = [c for c in candidates if c.user_id not in following_ids]
     log(f"  フォロー済み除外後: {len(candidates)} 件（-{total - len(candidates)}）")
 
-    # フェーズ2: 条件1 - カテゴリプロフィール判定（コスト: 0）
+    # プロフィール判定
     prev = len(candidates)
     passed: list[Candidate] = []
     for c in candidates:
@@ -178,7 +150,7 @@ def screen_candidates(
     candidates = passed
     log(f"  {category.label}プロフィール判定後: {len(candidates)} 件（-{prev - len(candidates)}）")
 
-    # フェーズ3: 条件2 - フォロワー/フォローバランス（コスト: 0）
+    # フォロワーバランス
     prev = len(candidates)
     passed = []
     for c in candidates:
@@ -188,12 +160,15 @@ def screen_candidates(
     candidates = passed
     log(f"  フォロワーバランス判定後: {len(candidates)} 件（-{prev - len(candidates)}）")
 
-    # フェーズ4: 条件3 & 4 - 投稿内容 + 返信習慣（1API呼び出しで両方判定）
-    check_limit = min(len(candidates), 120)
-    log(f"  投稿内容・返信習慣を詳細チェック中（{check_limit}件）...")
-    for i, c in enumerate(candidates[:check_limit]):
+    log(f"  一次判定通過: {len(candidates)} 件")
+
+    # === 二次判定（上位 deep_check_limit 件のみAPI呼び出し） ===
+    check_count = min(len(candidates), deep_check_limit)
+    log(f"\n  【二次判定】上位 {check_count} 件の投稿を確認中...")
+
+    for i, c in enumerate(candidates[:check_count]):
         if (i + 1) % 10 == 0:
-            log(f"    {i + 1}/{check_limit} 件チェック済み")
+            log(f"    {i + 1}/{check_count} 件チェック済み")
 
         post_result, post_score, reply_result, reply_score = check_posts_and_replies(c, category)
         c.post_check_result = post_result
