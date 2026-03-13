@@ -63,7 +63,10 @@ if st.button("探索開始", type="primary", disabled=not username):
         status.update(label="完了", state="complete", expanded=False)
 
         # 結果サマリー
-        st.metric("交流候補数", f"{result['candidate_count']} 件")
+        col_m1, col_m2, col_m3 = st.columns(3)
+        col_m1.metric("交流候補数", f"{result['candidate_count']} 件")
+        col_m2.metric("ツイート読み取り", f"{result['tweet_reads']} 件")
+        col_m3.metric("推定コスト", f"${result['estimated_cost']:.2f}")
 
         if result["rows"]:
             st.subheader("交流候補一覧")

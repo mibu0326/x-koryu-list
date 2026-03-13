@@ -5,6 +5,7 @@ X API v2 クライアント
 
 import tweepy
 
+from api_counter import counter
 import config
 
 # ユーザー情報取得時に要求するフィールド
@@ -50,6 +51,7 @@ def get_user_info(username: str) -> dict:
     """
     client = _build_client()
     response = client.get_user(username=username, user_fields=USER_FIELDS)
+    counter.add_call()
     if response.data is None:
         raise ValueError(f"ユーザーが見つかりません: {username}")
     return _user_to_dict(response.data)
@@ -81,6 +83,8 @@ def search_recent_users(query: str, max_results: int = 100) -> list[dict]:
         expansions=["author_id"],
         user_fields=USER_FIELDS,
     )
+    tweet_count = len(response.data) if response.data else 0
+    counter.add_call(tweet_count)
 
     if response.includes and "users" in response.includes:
         for user in response.includes["users"]:
@@ -118,6 +122,8 @@ def get_user_timeline_authors(user_id: str, max_tweets: int = 100) -> list[dict]
     )
 
     for response in paginator:
+        tweet_count = len(response.data) if response.data else 0
+        counter.add_call(tweet_count)
         if response.data is None:
             continue
         for tweet in response.data:
@@ -165,6 +171,7 @@ def get_users_info_by_ids(user_ids: list[str]) -> list[dict]:
         chunk = user_ids[i : i + chunk_size]
         try:
             response = client.get_users(ids=chunk, user_fields=USER_FIELDS)
+            counter.add_call()
             if response.data is None:
                 continue
             for user in response.data:
@@ -203,6 +210,7 @@ def get_user_following(user_id: str, max_results: int = 200) -> list[dict]:
     )
 
     for response in paginator:
+        counter.add_call()
         if response.data is None:
             break
         for user in response.data:

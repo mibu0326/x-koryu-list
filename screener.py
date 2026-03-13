@@ -11,6 +11,7 @@ import time
 
 import tweepy
 
+from api_counter import counter
 from candidate import Candidate
 from categories import Category
 from x_client import _build_client, get_user_following
@@ -23,11 +24,14 @@ def _get_user_tweets_safe(
     """レート制限対応付きでユーザーのツイートを取得する"""
     for attempt in range(max_retries + 1):
         try:
-            return client.get_users_tweets(
+            response = client.get_users_tweets(
                 id=user_id,
                 max_results=max(max_results, 5),
                 tweet_fields=tweet_fields,
             )
+            tweet_count = len(response.data) if response.data else 0
+            counter.add_call(tweet_count)
+            return response
         except tweepy.TooManyRequests:
             if attempt < max_retries:
                 time.sleep(15)

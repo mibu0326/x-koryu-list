@@ -6,6 +6,7 @@ Xアカウントを起点に、交流すべき投資系アカウント候補を�
 
 import sys
 
+from api_counter import counter
 from categories import INVESTMENT, Category
 from collector import collect_candidates
 from sheets_writer import write_rows_to_sheet
@@ -29,6 +30,7 @@ def run(username: str, target_count: int = 100, category: Category = INVESTMENT,
     dict
         {"rows": list[dict], "url": str | None, "candidate_count": int}
     """
+    counter.reset()
     log(f"起点アカウント: @{username}")
     log(f"目標件数: {target_count} 件")
 
@@ -49,7 +51,14 @@ def run(username: str, target_count: int = 100, category: Category = INVESTMENT,
     url = write_rows_to_sheet(rows, username)
     log("完了しました。")
 
-    return {"rows": rows, "url": url, "candidate_count": len(candidates)}
+    return {
+        "rows": rows,
+        "url": url,
+        "candidate_count": len(candidates),
+        "api_calls": counter.api_calls,
+        "tweet_reads": counter.tweet_reads,
+        "estimated_cost": counter.estimated_cost,
+    }
 
 
 def main() -> None:
