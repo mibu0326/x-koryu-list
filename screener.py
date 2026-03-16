@@ -3,11 +3,22 @@
 候補アカウントに対して共通条件で判定を行う
 
 二段階方式:
-  一次判定（API不要）: フォロー除外 → プロフィール → フォロワーバランス
-  二次判定（API必要）: 上位候補のみ投稿内容+返信習慣を5件で判定
+  一次判定（API不要）:
+    1. フォロー済み除外
+    2. プロフィール含むワード判定
+    3. プロフィール除外ワード判定
+    4. プロフィール外部リンク除外
+    5. フォロワー上限・小規模アカウント除外
+    6. フォロワー/フォローバランス
+  二次判定（API必要）:
+    7. 投稿頻度（直近5投稿で1日1回以上）
+    8. 投稿インプレッション（平均≥フォロワー÷10）
+    9. 投稿内容NG判定
+    10. 返信行動（直近20返信中、他人への返信3件以上）
 """
 
 import time
+from datetime import datetime, timezone
 
 import tweepy
 
@@ -50,8 +61,11 @@ def get_following_ids(user_id: str, log=print) -> set[str]:
     return ids
 
 
+# === 一次判定（API不要） ===
+
+
 def check_category_profile(candidate: Candidate, category: Category) -> bool:
-    """条件1: プロフィールにカテゴリ関連ワードが含まれるか"""
+    """プロフィールにカテゴリ関連ワードが含まれるか"""
     text = (candidate.profile_text + " " + candidate.display_name).lower()
     for kw in category.profile_keywords:
         if kw.lower() in text:
@@ -59,65 +73,150 @@ def check_category_profile(candidate: Candidate, category: Category) -> bool:
     return False
 
 
+def check_profile_exclusion(candidate: Candidate, category: Category) -> str | None:
+    """プロフィールに除外ワード/除外リンクが含まれていないか。含まれていたら理由を返す"""
+    text = (candidate.profile_text + " " + candidate.display_name).lower()
+
+    # 除外ワードチェック
+    for kw in category.profile_exclude_keywords:
+        if kw.lower() in text:
+            return f"除外ワード「{kw}」"
+
+    # 外部リンク除外チェック
+    for link_kw in category.profile_exclude_links:
+        if link_kw.lower() in text:
+            return f"除外リンク「{link_kw}」"
+
+    return None
+
+
+def check_follower_limits(candidate: Candidate, category: Category) -> str | None:
+    """フォロワー上限・小規模アカウント除外。除外理由を返す（OKならNone）"""
+    if candidate.followers_count >= category.max_followers:
+        return f"フォロワー{candidate.followers_count}（上限{category.max_followers}）"
+
+    if (candidate.followers_count <= category.min_followers
+            and candidate.following_count <= category.min_following):
+        return f"小規模（フォロワー{candidate.followers_count}/フォロー{candidate.following_count}）"
+
+    return None
+
+
 def check_follower_balance(candidate: Candidate) -> bool:
-    """条件2: フォロワー数 ÷ 10 < フォロー数"""
+    """フォロワー数 ÷ 10 < フォロー数"""
     if candidate.followers_count == 0:
         return True
     return (candidate.followers_count / 10) < candidate.following_count
 
 
-def check_posts_and_replies(
+# === 二次判定（API必要） ===
+
+
+def check_detailed(
     candidate: Candidate, category: Category,
 ) -> tuple[str, float, str, float]:
     """
-    条件3+4: 投稿内容と返信習慣を1回のAPI呼び出しで判定する（5件取得）
+    投稿頻度・インプレッション・投稿内容・返信行動を1回のAPI呼び出しで判定
+
+    Returns: (投稿判定テキスト, 投稿スコア, 返信判定テキスト, 返信スコア)
     """
     client = _build_client()
 
     try:
         response = _get_user_tweets_safe(
             client, candidate.user_id,
-            ["text", "in_reply_to_user_id", "referenced_tweets"],
-            max_results=5,
+            ["text", "created_at", "in_reply_to_user_id", "public_metrics"],
+            max_results=20,
         )
     except Exception:
         return "取得スキップ", 0.0, "取得スキップ", 0.0
 
     if response.data is None:
-        return "投稿なし", 0.0, "投稿なし", 0.0
+        return "投稿なし", -1.0, "投稿なし", -1.0
+
+    tweets = response.data
+    total = len(tweets)
+
+    # --- 投稿頻度チェック（直近5投稿） ---
+    frequency_score = 0.0
+    recent_5 = tweets[:5]
+    if len(recent_5) >= 2 and recent_5[0].created_at and recent_5[-1].created_at:
+        newest = recent_5[0].created_at
+        oldest = recent_5[-1].created_at
+        if newest != oldest:
+            days_span = max((newest - oldest).total_seconds() / 86400, 0.1)
+            posts_per_day = len(recent_5) / days_span
+            if posts_per_day >= 1.0:
+                frequency_score = 1.0
+
+    # --- インプレッションチェック（直近10投稿） ---
+    impression_score = 0.0
+    recent_10 = tweets[:10]
+    impressions = []
+    for t in recent_10:
+        metrics = t.public_metrics or {}
+        imp = metrics.get("impression_count", 0)
+        if imp > 0:
+            impressions.append(imp)
+
+    if impressions and candidate.followers_count > 0:
+        avg_impression = sum(impressions) / len(impressions)
+        threshold = candidate.followers_count / 10
+        if avg_impression >= threshold:
+            impression_score = 1.0
 
     # --- 投稿内容チェック ---
-    texts = [t.text for t in response.data]
-    all_text = " ".join(texts).lower()
+    post_score = 0.0
+    non_reply_tweets = [t for t in tweets if not t.in_reply_to_user_id][:10]
+    if non_reply_tweets:
+        texts = [t.text for t in non_reply_tweets]
+        all_text = " ".join(texts).lower()
 
-    ng_count = sum(1 for kw in category.ng_post_keywords if kw.lower() in all_text)
-    ok_count = sum(1 for kw in category.ok_post_keywords if kw.lower() in all_text)
+        ng_count = sum(1 for kw in category.ng_post_keywords if kw.lower() in all_text)
+        ok_count = sum(1 for kw in category.ok_post_keywords if kw.lower() in all_text)
 
-    if ng_count >= 2 and ok_count == 0:
-        post_result, post_score = "NG傾向（会話しにくい投稿中心）", -2.0
-    elif ok_count >= 2:
-        post_result, post_score = "OK（会話しやすい投稿あり）", 2.0
-    elif ok_count >= 1:
-        post_result, post_score = "やや良好", 1.0
+        if ng_count >= 2 and ok_count == 0:
+            post_score = -2.0
+        elif ok_count >= 2:
+            post_score = 2.0
+        elif ok_count >= 1:
+            post_score = 1.0
+
+    # 投稿系の合計スコアと判定テキスト
+    total_post_score = frequency_score + impression_score + post_score
+    post_parts = []
+    if frequency_score > 0:
+        post_parts.append("投稿頻度OK")
+    if impression_score > 0:
+        post_parts.append("インプレッションOK")
+    if post_score >= 2.0:
+        post_parts.append("会話しやすい投稿あり")
+    elif post_score <= -2.0:
+        post_parts.append("NG傾向")
+    post_result = " / ".join(post_parts) if post_parts else "普通"
+
+    # --- 返信行動チェック（直近20件から） ---
+    reply_to_others = 0
+    reply_to_self = 0
+    for t in tweets[:20]:
+        if t.in_reply_to_user_id:
+            if str(t.in_reply_to_user_id) != candidate.user_id:
+                reply_to_others += 1
+            else:
+                reply_to_self += 1
+
+    reply_score = 0.0
+    if reply_to_others >= 3 or reply_to_self >= 1:
+        reply_score = 2.0
+        reply_result = f"返信習慣あり（他人へ{reply_to_others}件/リプ返{reply_to_self}件）"
+    elif reply_to_others >= 1:
+        reply_score = 1.0
+        reply_result = f"返信あり（他人へ{reply_to_others}件）"
     else:
-        post_result, post_score = "普通", 0.0
+        reply_score = -1.0
+        reply_result = "返信少なめ"
 
-    # --- 返信習慣チェック ---
-    reply_count = sum(1 for t in response.data if t.in_reply_to_user_id)
-    total = len(response.data)
-
-    if total == 0:
-        reply_result, reply_score = "投稿なし", 0.0
-    else:
-        reply_ratio = reply_count / total
-        if reply_ratio >= 0.3:
-            reply_result, reply_score = f"返信習慣あり（{reply_count}/{total}件）", 2.0
-        elif reply_ratio >= 0.1:
-            reply_result, reply_score = f"返信あり（{reply_count}/{total}件）", 1.0
-        else:
-            reply_result, reply_score = f"返信少なめ（{reply_count}/{total}件）", -1.0
-
-    return post_result, post_score, reply_result, reply_score
+    return post_result, total_post_score, reply_result, reply_score
 
 
 def screen_candidates(
@@ -131,7 +230,7 @@ def screen_candidates(
     """
     二段階スクリーニング
 
-    一次判定（API不要）: フォロー除外 → プロフィール → バランス
+    一次判定（API不要）: フォロー除外 → プロフィール → バランス → 規模
     二次判定（API必要）: 一次通過の上位 deep_check_limit 件のみ
     """
     total = len(candidates)
@@ -140,11 +239,11 @@ def screen_candidates(
     # === 一次判定（API呼び出しなし） ===
     log("  【一次判定】")
 
-    # フォロー済み除外
+    # 1. フォロー済み除外
     candidates = [c for c in candidates if c.user_id not in following_ids]
     log(f"  フォロー済み除外後: {len(candidates)} 件（-{total - len(candidates)}）")
 
-    # プロフィール判定
+    # 2. プロフィール含むワード判定
     prev = len(candidates)
     passed: list[Candidate] = []
     for c in candidates:
@@ -154,7 +253,27 @@ def screen_candidates(
     candidates = passed
     log(f"  {category.label}プロフィール判定後: {len(candidates)} 件（-{prev - len(candidates)}）")
 
-    # フォロワーバランス
+    # 3. プロフィール除外ワード/リンク判定
+    prev = len(candidates)
+    passed = []
+    for c in candidates:
+        reason = check_profile_exclusion(c, category)
+        if reason is None:
+            passed.append(c)
+    candidates = passed
+    log(f"  除外ワード・リンク判定後: {len(candidates)} 件（-{prev - len(candidates)}）")
+
+    # 4. フォロワー上限・小規模除外
+    prev = len(candidates)
+    passed = []
+    for c in candidates:
+        reason = check_follower_limits(c, category)
+        if reason is None:
+            passed.append(c)
+    candidates = passed
+    log(f"  フォロワー上限・小規模除外後: {len(candidates)} 件（-{prev - len(candidates)}）")
+
+    # 5. フォロワーバランス
     prev = len(candidates)
     passed = []
     for c in candidates:
@@ -174,14 +293,18 @@ def screen_candidates(
         if (i + 1) % 10 == 0:
             log(f"    {i + 1}/{check_count} 件チェック済み")
 
-        post_result, post_score, reply_result, reply_score = check_posts_and_replies(c, category)
+        post_result, post_score, reply_result, reply_score = check_detailed(c, category)
         c.post_check_result = post_result
         c.score += post_score
         c.reply_check_result = reply_result
         c.score += reply_score
 
-        if post_result.startswith("OK"):
+        if "会話しやすい" in post_result:
             c.matched_conditions.append("会話しやすい投稿")
+        if "投稿頻度OK" in post_result:
+            c.matched_conditions.append("投稿頻度OK")
+        if "インプレッションOK" in post_result:
+            c.matched_conditions.append("インプレッションOK")
         if "返信習慣あり" in reply_result:
             c.matched_conditions.append("返信習慣あり")
 
@@ -190,7 +313,7 @@ def screen_candidates(
     candidates = [
         c
         for c in candidates
-        if not (c.post_check_result.startswith("NG") and c.score < 0)
+        if not ("NG傾向" in c.post_check_result and c.score < 0)
     ]
     log(f"  NG候補除外後: {len(candidates)} 件（-{prev - len(candidates)}）")
 
