@@ -126,7 +126,7 @@ def check_detailed(
         response = _get_user_tweets_safe(
             client, candidate.user_id,
             ["text", "created_at", "in_reply_to_user_id", "public_metrics"],
-            max_results=20,
+            max_results=10,
         )
     except Exception:
         return "取得スキップ", 0.0, "取得スキップ", 0.0
@@ -195,10 +195,10 @@ def check_detailed(
         post_parts.append("NG傾向")
     post_result = " / ".join(post_parts) if post_parts else "普通"
 
-    # --- 返信行動チェック（直近20件から） ---
+    # --- 返信行動チェック（直近10件から） ---
     reply_to_others = 0
     reply_to_self = 0
-    for t in tweets[:20]:
+    for t in tweets[:10]:
         if t.in_reply_to_user_id:
             if str(t.in_reply_to_user_id) != candidate.user_id:
                 reply_to_others += 1
@@ -206,7 +206,7 @@ def check_detailed(
                 reply_to_self += 1
 
     reply_score = 0.0
-    if reply_to_others >= 3 or reply_to_self >= 1:
+    if reply_to_others >= 2 or reply_to_self >= 1:
         reply_score = 2.0
         reply_result = f"返信習慣あり（他人へ{reply_to_others}件/リプ返{reply_to_self}件）"
     elif reply_to_others >= 1:
