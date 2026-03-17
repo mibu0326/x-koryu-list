@@ -55,10 +55,10 @@ def collect_candidates(
     # フォロー済みアカウントを先に取得（除外用）
     following_ids = get_following_ids(origin_id, log=log)
 
-    # 当日キャッシュを読み込み
+    # 評価済みキャッシュを読み込み
     cached_ids = load_cache()
     if cached_ids:
-        log(f"当日キャッシュ: {len(cached_ids)} 件の評価済みアカウントをスキップ")
+        log(f"キャッシュ: {len(cached_ids)} 件の評価済みアカウントをスキップ")
 
     # 重複管理
     seen: dict[str, Candidate] = {}

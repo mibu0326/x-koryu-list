@@ -1,21 +1,15 @@
 """
-当日キャッシュ
-同じ候補を同日中に再評価しないためのキャッシュ機構
+評価済みキャッシュ
+一度リスト作成した候補を再評価しないためのキャッシュ機構
 Google スプレッドシートに保存し、Streamlit Cloud でも永続化する
 """
-
-from datetime import datetime
 
 import gspread
 
 import config
 
 # キャッシュ用スプレッドシート名（Google Drive の親フォルダ内に自動作成）
-CACHE_SHEET_NAME = "_daily_cache"
-
-
-def _today_str() -> str:
-    return datetime.now(tz=config.TIMEZONE).strftime("%Y-%m-%d")
+CACHE_SHEET_NAME = "_evaluated_cache"
 
 
 def _get_creds():
@@ -60,7 +54,7 @@ def _get_or_create_cache_sheet() -> gspread.Spreadsheet:
 
 
 def load_cache() -> set[str]:
-    """当日すでに評価済みのユーザーIDセットを返す"""
+    """過去に評価済みのユーザーIDセットを返す"""
     try:
         spreadsheet = _get_or_create_cache_sheet()
         ws = spreadsheet.sheet1
@@ -69,17 +63,8 @@ def load_cache() -> set[str]:
         if not values:
             return set()
 
-        # 1行目: ["date", "2026-03-17"]
-        if len(values[0]) >= 2 and values[0][0] == "date":
-            cached_date = values[0][1]
-            if cached_date != _today_str():
-                return set()
-        else:
-            return set()
-
-        # 2行目以降: ユーザーID
         user_ids = set()
-        for row in values[1:]:
+        for row in values:
             if row and row[0]:
                 user_ids.add(row[0])
 
@@ -89,19 +74,19 @@ def load_cache() -> set[str]:
 
 
 def save_cache(user_ids: set[str]) -> None:
-    """評価済みユーザーIDをキャッシュに保存する"""
+    """評価済みユーザーIDをキャッシュに追記する"""
     try:
         existing = load_cache()
-        merged = existing | user_ids
+        new_ids = user_ids - existing
+
+        if not new_ids:
+            return
 
         spreadsheet = _get_or_create_cache_sheet()
         ws = spreadsheet.sheet1
-        ws.clear()
 
-        rows = [["date", _today_str()]]
-        for uid in sorted(merged):
-            rows.append([uid])
-
-        ws.update(range_name="A1", values=rows)
+        rows = [[uid] for uid in sorted(new_ids)]
+        next_row = len(existing) + 1
+        ws.update(range_name=f"A{next_row}", values=rows)
     except Exception:
         pass  # キャッシュ保存失敗は無視（次回再評価されるだけ）
