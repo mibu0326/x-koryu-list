@@ -41,7 +41,12 @@ def run(username: str, target_count: int = 100, category: Category = INVESTMENT,
 
     if not candidates:
         log("候補が見つかりませんでした。")
-        return {"rows": [], "url": None, "candidate_count": 0}
+        return {
+            "rows": [], "url": None, "candidate_count": 0,
+            "api_calls": counter.api_calls,
+            "tweet_reads": counter.tweet_reads,
+            "estimated_cost": counter.estimated_cost,
+        }
 
     # 2. 出力行を生成
     rows = [c.to_row() for c in candidates]
