@@ -129,7 +129,8 @@ def collect_candidates(
 
     # === Step 3: スクリーニング（二段階） ===
     all_candidates = list(seen.values())
-    deep_check_limit = min(target_count // 3, 30)
+    # 少数取得時は全件二次判定、大量取得時は上位30件に限定
+    deep_check_limit = target_count if target_count <= 30 else min(target_count // 3, 30)
 
     screened = screen_candidates(
         all_candidates,
