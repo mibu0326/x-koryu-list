@@ -55,8 +55,8 @@ def collect_candidates(
     # フォロー済みアカウントを先に取得（除外用）
     following_ids = get_following_ids(origin_id, log=log)
 
-    # 評価済みキャッシュを読み込み
-    cached_ids = load_cache()
+    # 評価済みキャッシュを読み込み（起点ユーザーごと）
+    cached_ids = load_cache(username)
     if cached_ids:
         log(f"キャッシュ: {len(cached_ids)} 件の評価済みアカウントをスキップ")
 
@@ -158,8 +158,8 @@ def collect_candidates(
     result = screened[:target_count]
     log(f"\n最終結果: {len(result)} 件（スコア順）")
 
-    # キャッシュ保存
+    # キャッシュ保存（起点ユーザーごと）
     evaluated_ids = {c.user_id for c in all_candidates}
-    save_cache(evaluated_ids)
+    save_cache(username, evaluated_ids)
 
     return result
