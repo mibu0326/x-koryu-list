@@ -79,7 +79,7 @@ def collect_candidates(
 
     # === Step 1: 検索から探す ===
     log("\n【検索から探す】")
-    search_candidates = explore_by_search(category=category, max_per_query=100, log=log)
+    search_candidates = explore_by_search(category=category, max_per_query=50, log=log)
     added = _add_candidates(search_candidates)
     log(f"  検索合計: +{added} 件（累計: {len(seen)} 件）")
 
