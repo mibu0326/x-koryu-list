@@ -34,6 +34,15 @@ def run(username: str, target_count: int = 100, category: Category = INVESTMENT,
     log(f"起点アカウント: @{username}")
     log(f"目標件数: {target_count} 件")
 
+    # 0. Google認証を事前チェック（失敗するならAPI消費前に止める）
+    log("Google認証を確認中...")
+    try:
+        from sheets_writer import _build_creds
+        _build_creds()
+        log("  → Google認証OK")
+    except Exception as e:
+        raise RuntimeError(f"Google認証エラー（X APIを消費する前に停止しました）: {e}")
+
     # 1. 探索 + スクリーニング + スコアリング
     candidates = collect_candidates(
         username, target_count=target_count, category=category, log=log
