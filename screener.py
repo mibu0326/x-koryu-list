@@ -13,8 +13,10 @@
   二次判定（API必要）:
     7. 投稿頻度（直近5投稿で1日1回以上）
     8. 投稿インプレッション（平均≥フォロワー÷10）
-    9. 投稿内容NG判定
-    10. 返信行動（直近20返信中、他人への返信3件以上）
+    9. リポスト比率（25%超→NG）
+    10. 投資ガチ投稿（チャート・銘柄分析 0件=OK, ≤1=許容, ≥2=NG）
+    11. 投稿内容OK判定
+    12. 返信行動（他人への返信1件以上 or リプ返あり）
 """
 
 import time
@@ -125,7 +127,7 @@ def check_detailed(
     try:
         response = _get_user_tweets_safe(
             client, candidate.user_id,
-            ["text", "created_at", "in_reply_to_user_id", "public_metrics"],
+            ["text", "created_at", "in_reply_to_user_id", "public_metrics", "referenced_tweets"],
             max_results=5,
         )
     except Exception:
@@ -149,11 +151,10 @@ def check_detailed(
             if posts_per_day >= 1.0:
                 frequency_score = 1.0
 
-    # --- インプレッションチェック（直近10投稿） ---
+    # --- インプレッションチェック ---
     impression_score = 0.0
-    recent_10 = tweets[:10]
     impressions = []
-    for t in recent_10:
+    for t in tweets:
         metrics = t.public_metrics or {}
         imp = metrics.get("impression_count", 0)
         if imp > 0:
@@ -165,34 +166,68 @@ def check_detailed(
         if avg_impression >= threshold:
             impression_score = 1.0
 
-    # --- 投稿内容チェック ---
+    # --- リポスト比率チェック ---
+    # RT・引用RTの数をカウント（5件中2件以上=25%超→NG）
+    repost_score = 0.0
+    repost_count = 0
+    for t in tweets:
+        if t.referenced_tweets:
+            for ref in t.referenced_tweets:
+                if ref.type in ("retweeted", "quoted"):
+                    repost_count += 1
+                    break
+
+    if total > 0:
+        repost_ratio = repost_count / total
+        if repost_ratio > 0.25:
+            repost_score = -2.0
+        else:
+            repost_score = 0.5
+
+    # --- 投資ガチ投稿チェック ---
+    # チャート画像・銘柄分析の投稿を検出（0件=OK, ≤1=許容, ≥2=NG）
+    GACHI_KEYWORDS = [
+        "チャート", "ローソク足", "移動平均", "テクニカル",
+        "銘柄分析", "チャート分析", "価格チャート",
+        "エントリー", "利確", "損切", "約定",
+    ]
     post_score = 0.0
-    non_reply_tweets = [t for t in tweets if not t.in_reply_to_user_id][:10]
+    gachi_count = 0
+    non_reply_tweets = [t for t in tweets if not t.in_reply_to_user_id]
+    for t in non_reply_tweets:
+        text_lower = t.text.lower()
+        if any(kw.lower() in text_lower for kw in GACHI_KEYWORDS):
+            gachi_count += 1
+
+    if gachi_count >= 2:
+        post_score = -2.0
+    elif gachi_count == 1:
+        post_score = -0.5  # 許容だがやや減点
+
+    # OK投稿キーワードチェック
     if non_reply_tweets:
-        texts = [t.text for t in non_reply_tweets]
-        all_text = " ".join(texts).lower()
-
-        ng_count = sum(1 for kw in category.ng_post_keywords if kw.lower() in all_text)
+        all_text = " ".join(t.text for t in non_reply_tweets).lower()
         ok_count = sum(1 for kw in category.ok_post_keywords if kw.lower() in all_text)
-
-        if ng_count >= 2 and ok_count == 0:
-            post_score = -2.0
-        elif ok_count >= 2:
+        if ok_count >= 2 and gachi_count == 0:
             post_score = 2.0
-        elif ok_count >= 1:
+        elif ok_count >= 1 and gachi_count == 0:
             post_score = 1.0
 
     # 投稿系の合計スコアと判定テキスト
-    total_post_score = frequency_score + impression_score + post_score
+    total_post_score = frequency_score + impression_score + post_score + repost_score
     post_parts = []
     if frequency_score > 0:
         post_parts.append("投稿頻度OK")
     if impression_score > 0:
         post_parts.append("インプレッションOK")
-    if post_score >= 2.0:
+    if repost_score < 0:
+        post_parts.append(f"リポスト多({repost_count}/{total}件)")
+    if gachi_count >= 2:
+        post_parts.append(f"投資ガチ投稿NG({gachi_count}件)")
+    elif post_score >= 2.0:
         post_parts.append("会話しやすい投稿あり")
-    elif post_score <= -2.0:
-        post_parts.append("NG傾向")
+    elif post_score >= 1.0:
+        post_parts.append("やや良好")
     post_result = " / ".join(post_parts) if post_parts else "普通"
 
     # --- 返信行動チェック（直近5件から） ---
@@ -209,9 +244,6 @@ def check_detailed(
     if reply_to_others >= 1 or reply_to_self >= 1:
         reply_score = 2.0
         reply_result = f"返信習慣あり（他人へ{reply_to_others}件/リプ返{reply_to_self}件）"
-    elif reply_to_others >= 1:
-        reply_score = 1.0
-        reply_result = f"返信あり（他人へ{reply_to_others}件）"
     else:
         reply_score = -1.0
         reply_result = "返信少なめ"
@@ -305,15 +337,18 @@ def screen_candidates(
             c.matched_conditions.append("投稿頻度OK")
         if "インプレッションOK" in post_result:
             c.matched_conditions.append("インプレッションOK")
+        if "リポスト多" not in post_result and "ガチ投稿NG" not in post_result:
+            c.matched_conditions.append("投稿内容OK")
         if "返信習慣あり" in reply_result:
             c.matched_conditions.append("返信習慣あり")
 
-    # NG傾向で返信もない候補を除外
+    # NG候補を除外（投資ガチ投稿NG、リポスト多、かつスコア低い候補）
     prev = len(candidates)
     candidates = [
         c
         for c in candidates
-        if not ("NG傾向" in c.post_check_result and c.score < 0)
+        if not (("ガチ投稿NG" in c.post_check_result or "リポスト多" in c.post_check_result)
+                and c.score < 0)
     ]
     log(f"  NG候補除外後: {len(candidates)} 件（-{prev - len(candidates)}）")
 
