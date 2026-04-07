@@ -16,6 +16,7 @@ USER_FIELDS = [
     "description",
     "public_metrics",
     "created_at",
+    "verified_type",
 ]
 
 
@@ -29,6 +30,8 @@ def _build_client() -> tweepy.Client:
 def _user_to_dict(user) -> dict:
     """tweepy の User オブジェクトを辞書に変換する"""
     metrics = user.public_metrics or {}
+    # ブルーバッジ判定: verified_type が "blue" または X Premium 課金ユーザー
+    is_blue = getattr(user, "verified_type", None) == "blue"
     return {
         "user_id": str(user.id),
         "username": user.username,
@@ -36,6 +39,7 @@ def _user_to_dict(user) -> dict:
         "profile_text": user.description or "",
         "followers_count": metrics.get("followers_count", 0),
         "following_count": metrics.get("following_count", 0),
+        "is_blue": is_blue,
     }
 
 

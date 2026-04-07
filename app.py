@@ -8,7 +8,7 @@ import sys
 
 from api_counter import counter
 from categories import INVESTMENT, Category
-from collector import collect_candidates
+from collector import collect_candidates, search_only_candidates
 from sheets_writer import write_rows_to_sheet
 
 
@@ -63,6 +63,55 @@ def run(username: str, target_count: int = 100, category: Category = INVESTMENT,
     # 3. スプレッドシートに出力
     log("\nスプレッドシートに書き込み中...")
     url = write_rows_to_sheet(rows, username)
+    log("完了しました。")
+
+    return {
+        "rows": rows,
+        "url": url,
+        "candidate_count": len(candidates),
+        "api_calls": counter.api_calls,
+        "tweet_reads": counter.tweet_reads,
+        "estimated_cost": counter.estimated_cost,
+    }
+
+
+def run_search_only(target_count: int = 30, category: Category = INVESTMENT, log=print) -> dict:
+    """
+    検索のみモード: アカウント起点なしでリプ先候補を検索する
+    """
+    counter.reset()
+    log("【検索のみモード】")
+    log(f"目標件数: {target_count} 件")
+
+    # 0. Google認証を事前チェック
+    log("Google認証を確認中...")
+    try:
+        from sheets_writer import _build_creds
+        _build_creds()
+        log("  → Google認証OK")
+    except Exception as e:
+        raise RuntimeError(f"Google認証エラー（X APIを消費する前に停止しました）: {e}")
+
+    # 1. 検索のみで候補を取得
+    candidates = search_only_candidates(
+        target_count=target_count, category=category, log=log
+    )
+
+    if not candidates:
+        log("候補が見つかりませんでした。")
+        return {
+            "rows": [], "url": None, "candidate_count": 0,
+            "api_calls": counter.api_calls,
+            "tweet_reads": counter.tweet_reads,
+            "estimated_cost": counter.estimated_cost,
+        }
+
+    # 2. 出力行を生成
+    rows = [c.to_row() for c in candidates]
+
+    # 3. スプレッドシートに出力
+    log("\nスプレッドシートに書き込み中...")
+    url = write_rows_to_sheet(rows, "株クラ")
     log("完了しました。")
 
     return {

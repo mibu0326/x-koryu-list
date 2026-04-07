@@ -44,6 +44,7 @@ def explore_by_following(
                 profile_text=u["profile_text"],
                 followers_count=u["followers_count"],
                 following_count=u["following_count"],
+                is_blue=u.get("is_blue", False),
                 source_type="follow",
                 discovered_from=f"@{username} のフォロー欄",
             )

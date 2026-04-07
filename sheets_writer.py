@@ -90,7 +90,7 @@ def _get_or_create_subfolder(drive, username: str) -> str:
     親フォルダの中にユーザー名のサブフォルダを取得または作成する
     """
     parent_id = config.GOOGLE_DRIVE_FOLDER_ID
-    folder_name = f"@{username}"
+    folder_name = username if username.startswith("@") or username == "株クラ" else f"@{username}"
 
     query = (
         f"name = '{folder_name}' "

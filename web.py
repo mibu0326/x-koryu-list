@@ -5,7 +5,7 @@ Streamlit Web UI
 
 import streamlit as st
 
-from app import run
+from app import run, run_search_only
 from categories import ALL_CATEGORIES
 
 st.set_page_config(
@@ -15,12 +15,16 @@ st.set_page_config(
 )
 
 st.title("📋 X 交流候補リスト作成")
-st.caption(
-    "指定アカウントを起点に、今日これから交流すべきアカウントを探索し、"
-    "候補リストを Google スプレッドシートに出力します"
-)
 
 st.divider()
+
+# モード選択
+mode = st.radio(
+    "探索モード",
+    ["アカウント起点", "検索のみ"],
+    horizontal=True,
+    help="「アカウント起点」はフォロー欄も探索します。「検索のみ」は検索結果だけで候補を取得します。",
+)
 
 # カテゴリ選択
 category_options = {cat.label: cat for cat in ALL_CATEGORIES.values()}
@@ -31,25 +35,42 @@ selected_label = st.radio(
 )
 category = category_options[selected_label]
 
-col_input1, col_input2 = st.columns([3, 1])
-with col_input1:
-    username = st.text_input(
-        "起点 X アカウント名",
-        placeholder="example_user",
-        help="@ なしで入力してください",
+if mode == "アカウント起点":
+    st.caption(
+        "指定アカウントを起点に、フォロー欄を段階的に探索して交流候補を見つけます"
     )
-with col_input2:
+    col_input1, col_input2 = st.columns([3, 1])
+    with col_input1:
+        username = st.text_input(
+            "起点 X アカウント名",
+            placeholder="example_user",
+            help="@ なしで入力してください",
+        )
+    with col_input2:
+        target_count = st.number_input(
+            "目標件数",
+            min_value=10,
+            max_value=100,
+            value=30,
+            step=10,
+        )
+    can_start = bool(username)
+
+else:
+    st.caption(
+        "検索キーワードだけでリプ先候補を探します（フォロー欄探索なし・高速・低コスト）"
+    )
+    username = None
     target_count = st.number_input(
         "目標件数",
-        min_value=10,
-        max_value=100,
-        value=100,
-        step=10,
+        min_value=5,
+        max_value=50,
+        value=20,
+        step=5,
     )
+    can_start = True
 
-if st.button("探索開始", type="primary", disabled=not username):
-    username = username.strip().lstrip("@")
-
+if st.button("探索開始", type="primary", disabled=not can_start):
     status = st.status("探索中...（数分かかります）", expanded=True)
     log_area = status.empty()
     logs: list[str] = []
@@ -59,14 +80,18 @@ if st.button("探索開始", type="primary", disabled=not username):
         log_area.code("\n".join(logs), language=None)
 
     try:
-        result = run(username, target_count=target_count, category=category, log=log)
+        if mode == "アカウント起点":
+            clean_username = username.strip().lstrip("@")
+            result = run(clean_username, target_count=target_count, category=category, log=log)
+        else:
+            result = run_search_only(target_count=target_count, category=category, log=log)
+
         status.update(label="完了", state="complete", expanded=False)
 
         # 結果サマリー
-        col_m1, col_m2, col_m3 = st.columns(3)
+        col_m1, col_m2 = st.columns(2)
         col_m1.metric("交流候補数", f"{result['candidate_count']} 件")
         col_m2.metric("ツイート読み取り", f"{result['tweet_reads']} 件")
-        col_m3.metric("推定コスト", f"${result['estimated_cost']:.2f}")
 
         if result["rows"]:
             st.subheader("交流候補一覧")

@@ -32,7 +32,7 @@ INVESTMENT = Category(
         "資産", "オルカン", "S&P500", "積立",
     ],
     profile_exclude_keywords=[
-        "FX", "副業", "SNS", "マーケ", "起業", "コンサル",
+        "FX", "副業", "マーケ", "起業", "コンサル",
         "相互フォロー", "相互",
     ],
     profile_exclude_links=[
@@ -40,7 +40,6 @@ INVESTMENT = Category(
     ],
     search_queries=[
         "株クラ",
-        "株クラの輪を広げよう",
     ],
     ng_post_keywords=[
         "チャート", "銘柄分析", "テクニカル分析",
@@ -55,7 +54,7 @@ INVESTMENT = Category(
     ],
     max_followers=15000,
     min_followers=200,
-    min_following=200,
+    min_following=0,  # v3: フォロワー数のみで判定
 )
 
 BEAUTY = Category(

@@ -39,8 +39,10 @@ def explore_by_search(category: Category, max_per_query: int = 50, log=print) ->
                         profile_text=user_data["profile_text"],
                         followers_count=user_data["followers_count"],
                         following_count=user_data["following_count"],
+                        is_blue=user_data.get("is_blue", False),
                         source_type="search",
                         discovered_from=f"検索: {query}",
+                        layer=0,
                     )
                 )
             log(f"    → {len(users)} 件のアカウントを発見")
