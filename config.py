@@ -29,10 +29,11 @@ def _get(key: str, default: str | None = None) -> str:
 # X (Twitter) API v2
 X_BEARER_TOKEN: str = _get("X_BEARER_TOKEN")
 
-# Google API (OAuth)
+# Google API
 GOOGLE_DRIVE_FOLDER_ID: str = _get("GOOGLE_DRIVE_FOLDER_ID")
+GOOGLE_SERVICE_ACCOUNT_FILE: str = _get("GOOGLE_SERVICE_ACCOUNT_FILE", "service_account.json")
 
-# ローカル用: ファイルパス
+# ローカル用: ファイルパス（旧OAuth用・コメントアウト保持）
 GOOGLE_CREDENTIALS_FILE: str = _get("GOOGLE_CREDENTIALS_FILE", "credentials.json")
 GOOGLE_TOKEN_FILE: str = _get("GOOGLE_TOKEN_FILE", "token.json")
 

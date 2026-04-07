@@ -1,8 +1,8 @@
 """
 Google スプレッドシート出力モジュール
-OAuth認証で自分のGoogleアカウントとして、共有フォルダ内にスプレッドシートを作成する
-ローカル: token.json から認証（初回はブラウザログイン）
-クラウド: Streamlit Secrets に保存したトークンから認証
+サービスアカウント認証でスプレッドシートを作成・書き込みする
+ローカル: service_account.json から認証
+クラウド: Streamlit Secrets に保存したサービスアカウント情報から認証
 """
 
 import json
@@ -10,8 +10,7 @@ import os
 from datetime import datetime
 
 import gspread
-from google.auth.transport.requests import Request
-from google.oauth2.credentials import Credentials
+from google.oauth2.service_account import Credentials as SACredentials
 from googleapiclient.discovery import build as build_service
 
 import config
@@ -22,67 +21,76 @@ SCOPES = [
 ]
 
 
-def _build_creds() -> Credentials:
+def _build_creds():
     """
-    OAuth認証でCredentialsを取得する
-    Streamlit Cloud: secrets の GOOGLE_TOKEN からトークンを復元
-    ローカル: token.json を使用（なければブラウザ認証）
+    サービスアカウント認証でCredentialsを取得する
+    Streamlit Cloud: secrets の GOOGLE_SERVICE_ACCOUNT からJSON復元
+    ローカル: service_account.json を使用
     """
-    creds = None
-    is_cloud = False
-
-    # Streamlit Cloud: secrets から個別キーでトークンを取得
+    # Streamlit Cloud: secrets からサービスアカウント情報を取得
     try:
         import streamlit as st
-        if "GOOGLE_REFRESH_TOKEN" in st.secrets:
-            creds = Credentials(
-                token=None,
-                refresh_token=st.secrets["GOOGLE_REFRESH_TOKEN"],
-                token_uri="https://oauth2.googleapis.com/token",
-                client_id=st.secrets["GOOGLE_CLIENT_ID"],
-                client_secret=st.secrets["GOOGLE_CLIENT_SECRET"],
-                scopes=SCOPES,
-            )
-            is_cloud = True
+        if "GOOGLE_SERVICE_ACCOUNT" in st.secrets:
+            sa_info = dict(st.secrets["GOOGLE_SERVICE_ACCOUNT"])
+            return SACredentials.from_service_account_info(sa_info, scopes=SCOPES)
     except Exception:
-        pass  # ローカル環境では secrets がないので無視
+        pass
 
-    # ローカル: token.json から取得
-    if creds is None and os.path.exists(config.GOOGLE_TOKEN_FILE):
-        creds = Credentials.from_authorized_user_file(config.GOOGLE_TOKEN_FILE, SCOPES)
+    # ローカル: service_account.json から取得
+    sa_file = config.GOOGLE_SERVICE_ACCOUNT_FILE
+    if os.path.exists(sa_file):
+        return SACredentials.from_service_account_file(sa_file, scopes=SCOPES)
 
-    if creds is None:
-        if os.path.exists(config.GOOGLE_CREDENTIALS_FILE):
-            from google_auth_oauthlib.flow import InstalledAppFlow
-            flow = InstalledAppFlow.from_client_secrets_file(
-                config.GOOGLE_CREDENTIALS_FILE, SCOPES
-            )
-            creds = flow.run_local_server(port=0)
-        else:
-            # デバッグ情報
-            has_secrets = False
-            try:
-                import streamlit as st
-                has_secrets = "GOOGLE_TOKEN" in st.secrets
-            except Exception:
-                pass
-            raise RuntimeError(
-                f"Google認証情報が見つかりません。"
-                f" secrets有={has_secrets},"
-                f" token.json有={os.path.exists(config.GOOGLE_TOKEN_FILE)},"
-                f" credentials.json有={os.path.exists(config.GOOGLE_CREDENTIALS_FILE)}"
-            )
+    # --- 以下は旧OAuth認証（フォールバック） ---
+    # from google.auth.transport.requests import Request
+    # from google.oauth2.credentials import Credentials as OAuthCredentials
+    #
+    # creds = None
+    # is_cloud = False
+    #
+    # # Streamlit Cloud: secrets から個別キーでトークンを取得
+    # try:
+    #     import streamlit as st
+    #     if "GOOGLE_REFRESH_TOKEN" in st.secrets:
+    #         creds = OAuthCredentials(
+    #             token=None,
+    #             refresh_token=st.secrets["GOOGLE_REFRESH_TOKEN"],
+    #             token_uri="https://oauth2.googleapis.com/token",
+    #             client_id=st.secrets["GOOGLE_CLIENT_ID"],
+    #             client_secret=st.secrets["GOOGLE_CLIENT_SECRET"],
+    #             scopes=SCOPES,
+    #         )
+    #         is_cloud = True
+    # except Exception:
+    #     pass
+    #
+    # # ローカル: token.json から取得
+    # if creds is None and os.path.exists(config.GOOGLE_TOKEN_FILE):
+    #     creds = OAuthCredentials.from_authorized_user_file(config.GOOGLE_TOKEN_FILE, SCOPES)
+    #
+    # if creds is None:
+    #     if os.path.exists(config.GOOGLE_CREDENTIALS_FILE):
+    #         from google_auth_oauthlib.flow import InstalledAppFlow
+    #         flow = InstalledAppFlow.from_client_secrets_file(
+    #             config.GOOGLE_CREDENTIALS_FILE, SCOPES
+    #         )
+    #         creds = flow.run_local_server(port=0)
+    #     else:
+    #         raise RuntimeError("Google認証情報が見つかりません。")
+    #
+    # if not creds.valid and creds.refresh_token:
+    #     creds.refresh(Request())
+    #
+    # if not is_cloud:
+    #     with open(config.GOOGLE_TOKEN_FILE, "w") as token:
+    #         token.write(creds.to_json())
+    #
+    # return creds
 
-    # トークンが期限切れならリフレッシュ
-    if not creds.valid and creds.refresh_token:
-        creds.refresh(Request())
-
-    # ローカルの場合のみ token.json を更新
-    if not is_cloud:
-        with open(config.GOOGLE_TOKEN_FILE, "w") as token:
-            token.write(creds.to_json())
-
-    return creds
+    raise RuntimeError(
+        "Google認証情報が見つかりません。"
+        f" service_account.json有={os.path.exists(sa_file)}"
+    )
 
 
 def _get_or_create_subfolder(drive, username: str) -> str:
