@@ -149,18 +149,10 @@ def write_rows_to_sheet(rows: list[dict], username: str) -> str | None:
     drive = build_service("drive", "v3", credentials=creds)
     subfolder_id = _get_or_create_subfolder(drive, username)
 
-    # Drive API でスプレッドシートをサブフォルダ内に作成
-    file_metadata = {
-        "name": title,
-        "mimeType": "application/vnd.google-apps.spreadsheet",
-        "parents": [subfolder_id],
-    }
-    created = drive.files().create(body=file_metadata, fields="id").execute()
-    spreadsheet_id = created["id"]
-
-    # gspread で書き込み
+    # gspread でスプレッドシートを作成し、共有フォルダに移動
     gc = gspread.authorize(creds)
-    spreadsheet = gc.open_by_key(spreadsheet_id)
+    spreadsheet = gc.create(title, folder_id=subfolder_id)
+    spreadsheet_id = spreadsheet.id
     worksheet = spreadsheet.sheet1
 
     header = ["account_name", "url", "score", "source_type", "discovered_from", "reason"]

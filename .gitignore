@@ -11,6 +11,9 @@ daily_cache.json
 __pycache__/
 *.pyc
 
+# Streamlit secrets（ローカルテスト用）
+.streamlit/secrets.toml
+
 # IDE
 .vscode/
 .idea/
