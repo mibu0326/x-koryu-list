@@ -30,7 +30,8 @@ def _get(key: str, default: str | None = None) -> str:
 X_BEARER_TOKEN: str = _get("X_BEARER_TOKEN")
 
 # Google API
-GOOGLE_DRIVE_FOLDER_ID: str = _get("GOOGLE_DRIVE_FOLDER_ID")
+GOOGLE_DRIVE_FOLDER_ID: str = _get("GOOGLE_DRIVE_FOLDER_ID", "")
+GOOGLE_SPREADSHEET_ID: str = _get("GOOGLE_SPREADSHEET_ID")
 GOOGLE_SERVICE_ACCOUNT_FILE: str = _get("GOOGLE_SERVICE_ACCOUNT_FILE", "service_account.json")
 
 # ローカル用: ファイルパス（旧OAuth用・コメントアウト保持）
