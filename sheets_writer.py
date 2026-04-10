@@ -5,15 +5,17 @@ Google スプレッドシート出力モジュール
 クラウド: Streamlit Secrets に保存したサービスアカウント情報から認証
 """
 
-import json
 import os
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 import gspread
 from google.oauth2.service_account import Credentials as SACredentials
 from googleapiclient.discovery import build as build_service
 
 import config
+
+# 自動削除する日数（これより古いスプレッドシートを削除）
+AUTO_DELETE_DAYS = 30
 
 SCOPES = [
     "https://www.googleapis.com/auth/spreadsheets",
@@ -122,6 +124,28 @@ def _get_or_create_subfolder(drive, username: str) -> str:
     return folder["id"]
 
 
+def _cleanup_old_files(drive, folder_id: str) -> None:
+    """指定フォルダ内の古いスプレッドシートを自動削除する"""
+    cutoff = datetime.now(timezone.utc) - timedelta(days=AUTO_DELETE_DAYS)
+    cutoff_str = cutoff.strftime("%Y-%m-%dT%H:%M:%S")
+
+    query = (
+        f"'{folder_id}' in parents "
+        f"and mimeType = 'application/vnd.google-apps.spreadsheet' "
+        f"and createdTime < '{cutoff_str}' "
+        f"and trashed = false"
+    )
+    resp = drive.files().list(q=query, fields="files(id, name)").execute()
+    old_files = resp.get("files", [])
+
+    for f in old_files:
+        drive.files().delete(fileId=f["id"]).execute()
+        print(f"  古いシートを削除: {f['name']}")
+
+    if old_files:
+        print(f"  {len(old_files)} 件の古いシートを削除しました。")
+
+
 def write_rows_to_sheet(rows: list[dict], username: str) -> str | None:
     """
     ユーザー名サブフォルダ内に新規スプレッドシートを作成し、行データを書き込む
@@ -172,4 +196,11 @@ def write_rows_to_sheet(rows: list[dict], username: str) -> str | None:
     url = f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}"
     print(f"{len(rows)} 件をスプレッドシートに書き込みました。")
     print(f"スプレッドシートURL: {url}")
+
+    # 古いスプレッドシートを自動削除
+    try:
+        _cleanup_old_files(drive, subfolder_id)
+    except Exception as e:
+        print(f"  古いシートの削除中にエラー（無視します）: {e}")
+
     return url
