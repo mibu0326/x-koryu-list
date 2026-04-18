@@ -14,6 +14,26 @@ st.set_page_config(
     layout="wide",
 )
 
+
+def check_password() -> bool:
+    """パスワード認証。正しいパスワードが入力されたら True を返す。"""
+    if st.session_state.get("authenticated"):
+        return True
+
+    st.title("🔒 ログイン")
+    password = st.text_input("パスワードを入力してください", type="password")
+    if st.button("ログイン", type="primary"):
+        if password == st.secrets["APP_PASSWORD"]:
+            st.session_state["authenticated"] = True
+            st.rerun()
+        else:
+            st.error("パスワードが正しくありません。")
+    return False
+
+
+if not check_password():
+    st.stop()
+
 st.title("📋 X 交流候補リスト作成")
 
 st.divider()
