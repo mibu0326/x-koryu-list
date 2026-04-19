@@ -36,6 +36,8 @@ if not check_password():
 
 st.title("📋 X 交流候補リスト作成")
 
+st.warning("検索1回ごとに API 利用料金が発生します。必要な分だけ実行をお願いします。")
+
 st.divider()
 
 # # モード選択（現在は検索のみモード固定）
